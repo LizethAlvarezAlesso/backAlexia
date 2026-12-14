@@ -19,6 +19,7 @@ pnpm dev                       # node --watch src/main.ts → http://localhost:3
 ```
 
 - API docs: <http://localhost:3000/docs> (OpenAPI JSON at `/docs/json`).
+- Running the frontend against this API: [frontend-integration.md](frontend-integration.md).
 - Probes: `/health/live`, `/health/ready`.
 - Everything in containers instead: `docker compose up --build` (postgres → migrate → api).
 
