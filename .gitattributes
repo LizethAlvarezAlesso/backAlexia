@@ -1,0 +1,5 @@
+# Keep LF line endings in the repository regardless of the developer's OS
+# (shell scripts and Docker builds break with CRLF).
+* text=auto eol=lf
+*.png binary
+*.jpg binary

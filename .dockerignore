@@ -1,0 +1,19 @@
+# Only what the Dockerfile needs goes into the build context.
+**/node_modules
+dist
+coverage
+.git
+.github
+.vscode
+.idea
+docs
+tests
+infra
+*.md
+.env
+.env.*
+!.env.example
+docker-compose*.yml
+Dockerfile
+.dockerignore
+*.log

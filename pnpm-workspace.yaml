@@ -1,0 +1,7 @@
+# pnpm settings for this single-package repository.
+# Only packages that genuinely need install scripts are allowed to run them.
+allowBuilds:
+  esbuild: true
+  cpu-features: false
+  ssh2: false
+  protobufjs: false
