@@ -1,6 +1,6 @@
 # ADR-007: Identity provider strategy
 
-- Status: Accepted (2026-12-14, option b; external users through Entra External ID, roadmap D14).
+- Status: Superseded by [ADR-014](ADR-014-hybrid-authentication.md) (2026-12-15). Previously accepted 2026-12-14.
 - Date: 2026-12-14
 
 ## Context

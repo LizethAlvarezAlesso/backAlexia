@@ -231,7 +231,7 @@ export default tseslint.config(
   // Only the configuration module reads the environment.
   {
     files: ['src/**/*.ts'],
-    ignores: ['src/config/**', 'src/main.ts', 'src/migrate.ts'],
+    ignores: ['src/config/**', 'src/main.ts', 'src/migrate.ts', 'src/create-user.ts'],
     rules: {
       'no-restricted-properties': [
         'error',

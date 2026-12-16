@@ -10,8 +10,14 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      // Process entry points are exercised by the container smoke test, not by unit tests.
-      exclude: ['src/main.ts', 'src/migrate.ts'],
+      // Process entry points are exercised by the container smoke test, and persistence adapters
+      // (SQL against a real PostgreSQL) by tests/integration, not by unit tests.
+      exclude: [
+        'src/main.ts',
+        'src/migrate.ts',
+        'src/create-user.ts',
+        'src/modules/*/infrastructure/persistence/**',
+      ],
       reporter: ['text', 'html', 'lcov'],
       thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
     },

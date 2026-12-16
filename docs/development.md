@@ -18,6 +18,14 @@ pnpm db:migrate                # applies drizzle/ migrations
 pnpm dev                       # node --watch src/main.ts → http://localhost:3000
 ```
 
+Without Docker, using a PostgreSQL server installed on the machine, replace the
+`docker compose` step with the script below. It creates the `platform` role, creates or reuses the database named in `db`, and
+prompts for the passwords; the one chosen for `platform` must match `DATABASE_URL` in `.env`.
+
+```bash
+psql -h localhost -U postgres -d postgres -v db=platform -f scripts/create-local-database.sql
+```
+
 - API docs: <http://localhost:3000/docs> (OpenAPI JSON at `/docs/json`).
 - Running the frontend against this API: [frontend-integration.md](frontend-integration.md).
 - Probes: `/health/live`, `/health/ready`.

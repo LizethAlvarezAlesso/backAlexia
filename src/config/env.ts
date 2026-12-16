@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { authEnvSchema, toAuthConfig, type AuthConfig } from './auth.ts';
 import { databaseEnvSchema, toDatabaseConfig, type DatabaseConfig } from './database.ts';
 import { booleanFromString, integerFromString } from './parsers.ts';
 import { securityEnvSchema, toSecurityConfig, type SecurityConfig } from './security.ts';
@@ -45,6 +46,7 @@ export interface AppConfig {
   };
   readonly database: DatabaseConfig;
   readonly security: SecurityConfig;
+  readonly auth: AuthConfig;
 }
 
 export class ConfigurationError extends Error {
@@ -85,6 +87,7 @@ const coreEnvSchema = z.object({
 const envSchema = coreEnvSchema
   .extend(databaseEnvSchema.shape)
   .extend(securityEnvSchema.shape)
+  .extend(authEnvSchema.shape)
   .superRefine((env, ctx) => {
     if (!HARDENED_ENVIRONMENTS.has(env.APP_ENV)) return;
 
@@ -100,6 +103,13 @@ const envSchema = coreEnvSchema
         code: 'custom',
         path: ['DATABASE_SSL_MODE'],
         message: `must be "verify-full" when APP_ENV is ${env.APP_ENV}`,
+      });
+    }
+    if (!env.SESSION_COOKIE_SECURE) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SESSION_COOKIE_SECURE'],
+        message: `must be true when APP_ENV is ${env.APP_ENV}`,
       });
     }
     if (env.CORS_ALLOWED_ORIGINS.some((origin) => !origin.startsWith('https://'))) {
@@ -148,6 +158,7 @@ function toAppConfig(env: Env): AppConfig {
     logging: { level: env.LOG_LEVEL, format: env.LOG_FORMAT },
     database: toDatabaseConfig(env),
     security: toSecurityConfig(env),
+    auth: toAuthConfig(env),
   };
 }
 
