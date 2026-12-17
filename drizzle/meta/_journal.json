@@ -8,6 +8,34 @@
       "when": 1797364428294,
       "tag": "0000_core_baseline",
       "breakpoints": false
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797433985595,
+      "tag": "0001_users_logical_delete",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797455947474,
+      "tag": "0002_security_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797517941122,
+      "tag": "0003_show_security_groups_module",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797520490482,
+      "tag": "0004_rename_global_administrator",
+      "breakpoints": true
     }
   ]
 }

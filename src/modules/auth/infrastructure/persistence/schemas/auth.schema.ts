@@ -26,9 +26,7 @@ const timestamps = {
 };
 
 export const users = authSchema.table('users', {
-  id: uuid()
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
+  id: integer().primaryKey().generatedAlwaysAsIdentity(),
   username: text().notNull(),
   email: text().notNull(),
   firstName: text().notNull(),
@@ -41,7 +39,7 @@ export const users = authSchema.table('users', {
 });
 
 export const credentials = authSchema.table('credentials', {
-  userId: uuid()
+  userId: integer()
     .primaryKey()
     .references(() => users.id),
   passwordHash: text().notNull(),
@@ -55,10 +53,8 @@ export const credentials = authSchema.table('credentials', {
 export const sessions = authSchema.table(
   'sessions',
   {
-    id: uuid()
-      .primaryKey()
-      .default(sql`gen_random_uuid()`),
-    userId: uuid()
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer()
       .notNull()
       .references(() => users.id),
     /** SHA-256 of the opaque session token held in the browser cookie. */
@@ -82,11 +78,9 @@ export const sessions = authSchema.table(
 export const authenticationEvents = auditSchema.table(
   'authentication_events',
   {
-    id: uuid()
-      .primaryKey()
-      .default(sql`gen_random_uuid()`),
-    userId: uuid().references(() => users.id),
-    sessionId: uuid().references(() => sessions.id),
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer().references(() => users.id),
+    sessionId: integer().references(() => sessions.id),
     eventType: text().notNull(),
     ipAddress: inet(),
     userAgent: text(),

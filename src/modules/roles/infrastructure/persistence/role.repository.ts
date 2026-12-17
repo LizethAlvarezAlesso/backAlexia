@@ -1,5 +1,12 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../../../../shared/database/postgres.ts';
+import {
+  ASSIGNMENT_OUT_OF_SCOPE,
+  inSerializableTransaction,
+  LAST_GLOBAL_ADMINISTRATOR,
+  pgErrorCode,
+  type Transaction,
+} from '../../../../shared/database/serializable.ts';
 import { ConflictError } from '../../../../shared/errors/index.ts';
 import type {
   ChangeContext,
@@ -15,7 +22,7 @@ import type { PermissionEntry, Role, RoleSummary } from '../../domain/role.ts';
  */
 
 interface RoleRow extends Record<string, unknown> {
-  id: string;
+  id: number;
   code: string;
   name: string;
   description: string | null;
@@ -39,6 +46,12 @@ const COUNTS = sql`
     WHERE ur.role_id = r.id AND (ur.valid_until IS NULL OR ur.valid_until > now())) AS user_count
 `;
 const ENTITY_TYPE = 'iam.role';
+/**
+ * This repository administers GLOBAL roles only. A custom role of a security group
+ * (group_id NOT NULL) is invisible here: it cannot be listed, read, edited or deleted through
+ * the global roles API (it reads as "not found").
+ */
+const GLOBAL_ROLE = sql.raw('r.group_id IS NULL');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const toDate = (value: Date | string) => (value instanceof Date ? value : new Date(value));
@@ -62,14 +75,6 @@ const toSummary = (row: RoleSummaryRow): RoleSummary => ({
   userCount: row.user_count,
 });
 
-function pgErrorCode(error: unknown): string | undefined {
-  for (let current = error; current instanceof Error; current = current.cause) {
-    const code = (current as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return undefined;
-}
-
 function translate(error: unknown): never {
   const code = pgErrorCode(error);
   if (code === '23505') {
@@ -88,15 +93,26 @@ function translate(error: unknown): never {
       cause: error,
     });
   }
+  // Database guards (migration 0002), reached only by a concurrent change.
+  if (code === LAST_GLOBAL_ADMINISTRATOR) {
+    throw new ConflictError(
+      'LAST_ADMINISTRATOR',
+      'This is the last active administrator; give the role to someone else first.',
+      { cause: error },
+    );
+  }
+  if (code === ASSIGNMENT_OUT_OF_SCOPE) {
+    throw new ConflictError('ROLE_CONCURRENT_CHANGE', 'The role changed while saving. Try again.', {
+      cause: error,
+    });
+  }
   throw error;
 }
-
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 async function audit(
   tx: Transaction,
   context: ChangeContext,
-  event: { action: string; entityId: string; oldValues: object | null; newValues: object | null },
+  event: { action: string; entityId: number; oldValues: object | null; newValues: object | null },
 ) {
   const requestId =
     context.requestId !== null && UUID.test(context.requestId) ? context.requestId : null;
@@ -110,7 +126,7 @@ async function audit(
   `);
 }
 
-async function permissionCodesOf(tx: Transaction, roleId: string): Promise<string[]> {
+async function permissionCodesOf(tx: Transaction, roleId: number): Promise<string[]> {
   const result = await tx.execute<{ code: string }>(sql`
     SELECT p.code FROM iam.role_permissions rp JOIN iam.permissions p ON p.id = rp.permission_id
     WHERE rp.role_id = ${roleId} ORDER BY p.code
@@ -129,15 +145,15 @@ const auditValues = (role: Role, permissions: readonly string[]) => ({
 
 async function replacePermissions(
   tx: Transaction,
-  roleId: string,
-  permissionIds: readonly string[],
-  actorUserId: string,
+  roleId: number,
+  permissionIds: readonly number[],
+  actorUserId: number,
 ) {
   const ids = sql.join(
-    permissionIds.map((id) => sql`${id}::uuid`),
+    permissionIds.map((id) => sql`${id}::int`),
     sql`, `,
   );
-  const keep = permissionIds.length === 0 ? sql`ARRAY[]::uuid[]` : sql`ARRAY[${ids}]`;
+  const keep = permissionIds.length === 0 ? sql`ARRAY[]::int[]` : sql`ARRAY[${ids}]`;
   await tx.execute(sql`
     DELETE FROM iam.role_permissions
     WHERE role_id = ${roleId} AND NOT (permission_id = ANY(${keep}))
@@ -150,9 +166,9 @@ async function replacePermissions(
   `);
 }
 
-async function selectRole(tx: Transaction, id: string): Promise<Role | null> {
+async function selectRole(tx: Transaction, id: number): Promise<Role | null> {
   const result = await tx.execute<RoleRow>(
-    sql`SELECT ${ROLE_COLUMNS} FROM iam.roles r WHERE r.id = ${id} FOR UPDATE`,
+    sql`SELECT ${ROLE_COLUMNS} FROM iam.roles r WHERE r.id = ${id} AND ${GLOBAL_ROLE} FOR UPDATE`,
   );
   const row = result.rows[0];
   return row === undefined ? null : toRole(row);
@@ -160,22 +176,22 @@ async function selectRole(tx: Transaction, id: string): Promise<Role | null> {
 
 export function createPostgresRoleRepository(db: Database): RoleRepository {
   const serializable = <T>(work: (tx: Transaction) => Promise<T>): Promise<T> =>
-    db.transaction(work, { isolationLevel: 'serializable' }).catch(translate);
+    inSerializableTransaction(db, work).catch(translate);
 
   return {
     async listAll() {
       const result = await db.execute<RoleSummaryRow>(
-        sql`SELECT ${ROLE_COLUMNS}, ${COUNTS} FROM iam.roles r`,
+        sql`SELECT ${ROLE_COLUMNS}, ${COUNTS} FROM iam.roles r WHERE ${GLOBAL_ROLE}`,
       );
       return result.rows.map(toSummary);
     },
 
     async findById(id) {
-      const result = await db.execute<RoleSummaryRow & { permission_ids: string[] | null }>(sql`
+      const result = await db.execute<RoleSummaryRow & { permission_ids: number[] | null }>(sql`
         SELECT ${ROLE_COLUMNS}, ${COUNTS},
           (SELECT array_agg(rp.permission_id) FROM iam.role_permissions rp WHERE rp.role_id = r.id)
             AS permission_ids
-        FROM iam.roles r WHERE r.id = ${id}
+        FROM iam.roles r WHERE r.id = ${id} AND ${GLOBAL_ROLE}
       `);
       const row = result.rows[0];
       return row === undefined
@@ -185,11 +201,11 @@ export function createPostgresRoleRepository(db: Database): RoleRepository {
 
     async listPermissions() {
       const result = await db.execute<{
-        id: string;
+        id: number;
         code: string;
         name: string;
         action: string;
-        module_id: string;
+        module_id: number;
         module_code: string;
         module_name: string;
       }>(sql`
@@ -272,6 +288,16 @@ export function createPostgresRoleRepository(db: Database): RoleRepository {
       serializable(async (tx) => {
         const before = await selectRole(tx, id);
         if (before === null) return false;
+        // Security groups only reference roles; the global API never removes their catalog.
+        const offered = await tx.execute(
+          sql`SELECT 1 FROM iam.group_roles WHERE role_id = ${id} LIMIT 1`,
+        );
+        if (offered.rows.length > 0) {
+          throw new ConflictError(
+            'ROLE_IN_USE_BY_GROUP',
+            'A security group offers this role. Remove it from the group first.',
+          );
+        }
         const permissions = await permissionCodesOf(tx, id);
         await tx.execute(sql`DELETE FROM iam.role_permissions WHERE role_id = ${id}`);
         // Expired assignments only: current ones block the deletion (checked by the use case;

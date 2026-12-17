@@ -35,7 +35,7 @@ let config: AppConfig;
 let connection: PostgresConnection;
 let container: Container;
 let app: App;
-let adminId: string;
+let adminId: number;
 /** Raw SQL access for assertions on what is stored. */
 let sqlClient: pg.Pool;
 
@@ -109,7 +109,8 @@ describe('baseline migration', () => {
       `SELECT (SELECT count(*)::int FROM config.modules) AS modules,
               (SELECT count(*)::int FROM iam.permissions) AS permissions`,
     );
-    expect(result.rows[0]).toEqual({ modules: 8, permissions: 23 });
+    // 0000 baseline (8 modules, 24 permissions) + 0002 security groups (1 module, 4 permissions).
+    expect(result.rows[0]).toEqual({ modules: 9, permissions: 28 });
   });
 
   it('refuses to register a baseline over an existing history', async () => {
@@ -139,7 +140,7 @@ describe('password sign-in', () => {
     expect(byEmail.response.statusCode).toBe(200);
     expect(byEmail.response.json()).toMatchObject({
       user: { id: adminId, email: 'admin@example.com', firstName: 'Ada' },
-      roles: ['Administrador'],
+      roles: ['Administrador TI'],
       mustChangePassword: false,
     });
     expect(byEmail.response.json<{ permissions: string[] }>().permissions).toContain(
@@ -186,7 +187,9 @@ describe('password sign-in', () => {
 
     const all = await app.inject({ method: 'GET', url: '/api/v1/users', headers: { cookie } });
     expect(all.json()).toMatchObject({ total: 2 });
-    expect(all.json<{ items: { roles: string[] }[] }>().items[0]?.roles).toEqual(['Administrador']);
+    expect(all.json<{ items: { roles: string[] }[] }>().items[0]?.roles).toEqual([
+      'Administrador TI',
+    ]);
 
     const beyond = await app.inject({
       method: 'GET',
@@ -249,13 +252,31 @@ describe('password sign-in', () => {
   it('closes sessions of users who are no longer active', async () => {
     const { cookie } = await signIn('admin@example.com');
     const client = new pg.Client({ connectionString: database.url });
-    await client.connect();
+    // Another global administrator first: the database never lets the last one be suspended.
+    const viewer = await client
+      .connect()
+      .then(() =>
+        client.query<{ id: number }>(
+          `SELECT id FROM auth.users WHERE email = 'viewer@example.com'`,
+        ),
+      );
+    const viewerId = viewer.rows[0]?.id;
+    await client.query(
+      `INSERT INTO iam.user_roles (user_id, role_id)
+       SELECT $1, id FROM iam.roles WHERE code = 'administrator'`,
+      [viewerId],
+    );
     try {
       await client.query(`UPDATE auth.users SET status = 'SUSPENDED' WHERE id = $1`, [adminId]);
       const me = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie } });
       expect(me.statusCode).toBe(401);
     } finally {
       await client.query(`UPDATE auth.users SET status = 'ACTIVE' WHERE id = $1`, [adminId]);
+      await client.query(
+        `DELETE FROM iam.user_roles WHERE user_id = $1
+           AND role_id = (SELECT id FROM iam.roles WHERE code = 'administrator')`,
+        [viewerId],
+      );
       await client.end();
     }
   });

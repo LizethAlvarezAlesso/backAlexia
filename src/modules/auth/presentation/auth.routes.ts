@@ -3,16 +3,23 @@ import type { FastifyRequest } from 'fastify';
 import type { AuthConfig } from '../../../config/auth.ts';
 import { AuthenticationError } from '../../../shared/errors/index.ts';
 import type { LoginWithPassword } from '../application/login-with-password.use-case.ts';
+import type { ChangeOwnPassword } from '../application/change-password.use-case.ts';
 import type { GetCurrentUser, Logout } from '../application/session.use-cases.ts';
 import type { UserAccount } from '../domain/user-account.ts';
 import { requirePrincipal } from './auth-guard.plugin.ts';
-import { loginRouteSchema, logoutRouteSchema, meRouteSchema } from './auth.schemas.ts';
+import {
+  changePasswordRouteSchema,
+  loginRouteSchema,
+  logoutRouteSchema,
+  meRouteSchema,
+} from './auth.schemas.ts';
 import { clearSessionCookies, setSessionCookies } from './session-cookies.ts';
 
 export interface AuthRoutesOptions {
   readonly loginWithPassword: LoginWithPassword;
   readonly logout: Logout;
   readonly getCurrentUser: GetCurrentUser;
+  readonly changeOwnPassword: ChangeOwnPassword;
   readonly session: AuthConfig['session'];
 }
 
@@ -64,21 +71,45 @@ export const authRoutes: FastifyPluginAsyncTypebox<AuthRoutesOptions> = async (a
     },
   );
 
-  app.post('/logout', { schema: logoutRouteSchema }, async (request, reply) => {
-    await options.logout(requirePrincipal(request), requestContext(request));
-    clearSessionCookies(reply, options.session);
-    return reply.code(204).send(null);
-  });
+  app.post(
+    '/logout',
+    { schema: logoutRouteSchema, config: { allowsPendingPasswordChange: true } },
+    async (request, reply) => {
+      await options.logout(requirePrincipal(request), requestContext(request));
+      clearSessionCookies(reply, options.session);
+      return reply.code(204).send(null);
+    },
+  );
 
-  app.get('/me', { schema: meRouteSchema }, async (request) => {
-    const current = await options.getCurrentUser(requirePrincipal(request));
-    if (current === null) throw new AuthenticationError();
-    return {
-      user: toSessionUser(current.user),
-      roles: [...current.roles],
-      permissions: [...current.permissions],
-      // Only a password sign-in can require a change; it is reported by POST /login.
-      mustChangePassword: false,
-    };
-  });
+  app.post(
+    '/password',
+    {
+      schema: changePasswordRouteSchema,
+      config: { allowsPendingPasswordChange: true, rateLimit: LOGIN_RATE_LIMIT },
+    },
+    async (request, reply) => {
+      await options.changeOwnPassword(requirePrincipal(request), {
+        currentPassword: request.body.currentPassword,
+        newPassword: request.body.newPassword,
+        ...requestContext(request),
+      });
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.get(
+    '/me',
+    { schema: meRouteSchema, config: { allowsPendingPasswordChange: true } },
+    async (request) => {
+      const principal = requirePrincipal(request);
+      const current = await options.getCurrentUser(principal);
+      if (current === null) throw new AuthenticationError();
+      return {
+        user: toSessionUser(current.user),
+        roles: [...current.roles],
+        permissions: [...current.permissions],
+        mustChangePassword: principal.mustChangePassword,
+      };
+    },
+  );
 };

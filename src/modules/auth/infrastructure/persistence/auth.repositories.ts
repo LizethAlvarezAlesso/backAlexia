@@ -1,6 +1,7 @@
-import { and, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../../../shared/database/postgres.ts';
 import type {
+  AccessDenialRecorder,
   AdministratorRoleBootstrap,
   AuthenticationEventRecorder,
   EffectivePermissionReader,
@@ -34,13 +35,14 @@ function toUserAccount(row: UserRow): UserAccount {
   };
 }
 
-function toSessionRecord(row: SessionRow): SessionRecord {
+function toSessionRecord(row: SessionRow, mustChangePassword = false): SessionRecord {
   return {
     id: row.id,
     userId: row.userId,
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
     lastActivityAt: row.lastActivityAt,
+    mustChangePassword,
   };
 }
 
@@ -129,6 +131,28 @@ export function createDrizzleUserAccountRepository(db: Database): UserAccountRep
     async updatePasswordHash(userId, passwordHash) {
       await db.update(credentials).set({ passwordHash }).where(eq(credentials.userId, userId));
     },
+
+    async findPasswordHash(userId) {
+      const [row] = await db
+        .select({ passwordHash: credentials.passwordHash })
+        .from(credentials)
+        .where(eq(credentials.userId, userId))
+        .limit(1);
+      return row?.passwordHash ?? null;
+    },
+
+    async changeOwnPassword(userId, passwordHash, at) {
+      await db
+        .update(credentials)
+        .set({
+          passwordHash,
+          mustChangePassword: false,
+          passwordChangedAt: at,
+          failedAttempts: 0,
+          lockedUntil: null,
+        })
+        .where(eq(credentials.userId, userId));
+    },
   };
 }
 
@@ -151,9 +175,10 @@ export function createDrizzleSessionRepository(db: Database): SessionRepository 
 
     async findActiveByTokenHash(tokenHash, now) {
       const [row] = await db
-        .select({ session: sessions })
+        .select({ session: sessions, mustChangePassword: credentials.mustChangePassword })
         .from(sessions)
         .innerJoin(users, eq(users.id, sessions.userId))
+        .leftJoin(credentials, eq(credentials.userId, sessions.userId))
         .where(
           and(
             eq(sessions.refreshTokenHash, tokenHash),
@@ -163,7 +188,9 @@ export function createDrizzleSessionRepository(db: Database): SessionRepository 
           ),
         )
         .limit(1);
-      return row === undefined ? null : toSessionRecord(row.session);
+      return row === undefined
+        ? null
+        : toSessionRecord(row.session, row.mustChangePassword === true);
     },
 
     async touch(sessionId, lastActivityAt, expiresAt) {
@@ -178,6 +205,19 @@ export function createDrizzleSessionRepository(db: Database): SessionRepository 
         .update(sessions)
         .set({ revokedAt: at })
         .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+    },
+
+    async revokeAllForUser(userId, at, exceptSessionId) {
+      await db
+        .update(sessions)
+        .set({ revokedAt: at })
+        .where(
+          and(
+            eq(sessions.userId, userId),
+            isNull(sessions.revokedAt),
+            exceptSessionId === null ? undefined : ne(sessions.id, exceptSessionId),
+          ),
+        );
     },
   };
 }
@@ -200,52 +240,64 @@ export function createDrizzleAuthenticationEventRecorder(
 }
 
 /**
- * Effective permissions, with the same rules as `iam.has_permission`: active permission, ACTIVE
- * user, the module and all its ancestors active, a DENY override wins, otherwise an ALLOW
- * override or an active role assignment grants it, all within their validity windows.
+ * Authorization reads, all resolved by PostgreSQL (the single source of truth):
+ *  - effective permissions: `iam.get_effective_permissions`, which asks `iam.has_permission`
+ *    for every active permission (global and group grants, validity windows, active modules,
+ *    DENY wins). No rule is repeated here.
+ *  - global administrator: `iam.is_global_administrator`.
+ *  - delegated administration: `iam.can_manage_group`.
+ * Cost: one round trip per call; `get_effective_permissions` evaluates `has_permission` once
+ * per active permission (a few index lookups each), so it grows with the catalog, not with users.
+ * Nothing is cached: every request reads the current state.
  */
 export function createPostgresEffectivePermissionReader(db: Database): EffectivePermissionReader {
   return {
     async listCodes(userId) {
-      const result = await db.execute<{ code: string }>(sql`
-        WITH RECURSIVE chain AS (
-          SELECT m.id AS module_id, m.parent_id, m.is_active FROM config.modules m
-          UNION ALL
-          SELECT c.module_id, p.parent_id, p.is_active
-          FROM chain c JOIN config.modules p ON p.id = c.parent_id
-        ), usable_modules AS (
-          SELECT module_id FROM chain GROUP BY module_id HAVING bool_and(is_active)
-        ), overrides AS (
-          SELECT permission_id, effect FROM iam.user_permissions
-          WHERE user_id = ${userId} AND valid_from <= now()
-            AND (valid_until IS NULL OR valid_until > now())
-        ), granted AS (
-          SELECT rp.permission_id
-          FROM iam.user_roles ur
-          JOIN iam.roles r ON r.id = ur.role_id AND r.is_active
-          JOIN iam.role_permissions rp ON rp.role_id = r.id
-          WHERE ur.user_id = ${userId} AND ur.valid_from <= now()
-            AND (ur.valid_until IS NULL OR ur.valid_until > now())
-          UNION
-          SELECT permission_id FROM overrides WHERE effect = 'ALLOW'
-        )
-        SELECT p.code
-        FROM iam.permissions p
-        JOIN usable_modules u ON u.module_id = p.module_id
-        WHERE p.is_active
-          AND p.id IN (SELECT permission_id FROM granted)
-          AND p.id NOT IN (SELECT permission_id FROM overrides WHERE effect = 'DENY')
-          AND EXISTS (SELECT 1 FROM auth.users WHERE id = ${userId} AND status = 'ACTIVE')
-        ORDER BY p.code
-      `);
+      const result = await db.execute<{ code: string }>(
+        sql`SELECT code FROM iam.get_effective_permissions(${userId}) AS code`,
+      );
       return result.rows.map((row) => row.code);
+    },
+
+    async hasPermission(userId, permissionCode) {
+      const result = await db.execute<{ granted: boolean }>(
+        sql`SELECT iam.has_permission(${userId}, ${permissionCode}) AS granted`,
+      );
+      return result.rows[0]?.granted === true;
+    },
+
+    async isGlobalAdministrator(userId) {
+      const result = await db.execute<{ granted: boolean }>(
+        sql`SELECT iam.is_global_administrator(${userId}) AS granted`,
+      );
+      return result.rows[0]?.granted === true;
+    },
+
+    async canManageGroup(userId, groupId) {
+      const result = await db.execute<{ granted: boolean }>(
+        sql`SELECT iam.can_manage_group(${userId}, ${groupId}) AS granted`,
+      );
+      return result.rows[0]?.granted === true;
+    },
+
+    async managesAnyGroup(userId) {
+      const result = await db.execute<{ granted: boolean }>(sql`
+        SELECT EXISTS (
+          SELECT 1 FROM iam.group_admins ga
+          WHERE ga.user_id = ${userId} AND iam.can_manage_group(${userId}, ga.group_id)
+        ) AS granted
+      `);
+      return result.rows[0]?.granted === true;
     },
 
     async listRoleNames(userId) {
       const result = await db.execute<{ name: string }>(sql`
-        SELECT r.name FROM iam.user_roles ur JOIN iam.roles r ON r.id = ur.role_id
+        SELECT DISTINCT r.name FROM iam.user_roles ur JOIN iam.roles r ON r.id = ur.role_id
+        LEFT JOIN iam.security_groups g ON g.id = ur.group_id
         WHERE ur.user_id = ${userId} AND r.is_active AND ur.valid_from <= now()
           AND (ur.valid_until IS NULL OR ur.valid_until > now())
+          -- Global assignments of global roles, or assignments inside an active group.
+          AND ((ur.group_id IS NULL AND r.group_id IS NULL) OR g.is_active)
         ORDER BY r.name
       `);
       return result.rows.map((row) => row.name);
@@ -254,7 +306,7 @@ export function createPostgresEffectivePermissionReader(db: Database): Effective
 }
 
 interface UserListRow extends Record<string, unknown> {
-  id: string;
+  id: number;
   username: string;
   email: string;
   first_name: string;
@@ -281,7 +333,9 @@ export function createPostgresUserDirectory(db: Database): UserDirectory {
           : sql`(u.email ILIKE ${likePattern(query.search)}
               OR u.username ILIKE ${likePattern(query.search)}
               OR (u.first_name || ' ' || u.last_name) ILIKE ${likePattern(query.search)})`;
-      const statusFilter = query.status === null ? sql`TRUE` : sql`u.status = ${query.status}`;
+      // Deleted users (logical deletion) are never listed.
+      const statusFilter =
+        query.status === null ? sql`u.status <> 'DELETED'` : sql`u.status = ${query.status}`;
       const filter = sql`${searchFilter} AND ${statusFilter}`;
       // Whitelisted fragments only: the client picks a field name, never SQL.
       const direction = query.sort.direction === 'desc' ? sql`DESC` : sql`ASC`;
@@ -332,29 +386,56 @@ export function createPostgresUserDirectory(db: Database): UserDirectory {
   };
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** One autocommit INSERT per denial: no body, headers, tokens or query strings are stored. */
+export function createPostgresAccessDenialRecorder(db: Database): AccessDenialRecorder {
+  return {
+    async record(denial) {
+      const requestId =
+        denial.requestId !== null && UUID_PATTERN.test(denial.requestId) ? denial.requestId : null;
+      await db.execute(sql`
+        INSERT INTO audit.events (actor_user_id, action, entity_type, metadata, ip_address,
+                                  request_id)
+        VALUES (${denial.userId}, 'authorization.denied', 'http.request',
+                ${JSON.stringify({ code: denial.code, method: denial.method, route: denial.route })}::jsonb,
+                ${denial.ipAddress}::inet, ${requestId}::uuid)
+      `);
+    },
+  };
+}
+
 export const ADMINISTRATOR_ROLE_CODE = 'administrator';
 
 export function createPostgresAdministratorRoleBootstrap(db: Database): AdministratorRoleBootstrap {
   return {
     grantAdministrator(userId) {
       return db.transaction(async (tx) => {
-        const role = await tx.execute<{ id: string }>(sql`
+        const role = await tx.execute<{ id: number }>(sql`
           INSERT INTO iam.roles (code, name, description, is_system)
-          VALUES (${ADMINISTRATOR_ROLE_CODE}, 'Administrador',
+          VALUES (${ADMINISTRATOR_ROLE_CODE}, 'Administrador TI',
                   'Acceso total al cascarón administrativo.', true)
-          ON CONFLICT (code) DO UPDATE SET updated_at = now()
+          -- Only the protected global role qualifies; it is reactivated if someone disabled it.
+          ON CONFLICT (code) DO UPDATE SET is_active = true, updated_at = now()
+            WHERE iam.roles.is_system AND iam.roles.group_id IS NULL
           RETURNING id
         `);
         const roleId = role.rows[0]?.id;
-        if (roleId === undefined) throw new Error('Could not create the administrator role');
+        if (roleId === undefined) {
+          throw new Error(
+            `The role code "${ADMINISTRATOR_ROLE_CODE}" is taken by a role that is not the protected global role`,
+          );
+        }
         await tx.execute(sql`
           INSERT INTO iam.role_permissions (role_id, permission_id)
           SELECT ${roleId}, p.id FROM iam.permissions p WHERE p.is_active
           ON CONFLICT DO NOTHING
         `);
+        // Global (group_id NULL) and permanent: an expired or time-limited assignment is renewed.
         await tx.execute(sql`
-          INSERT INTO iam.user_roles (user_id, role_id) VALUES (${userId}, ${roleId})
-          ON CONFLICT DO NOTHING
+          INSERT INTO iam.user_roles (user_id, role_id, group_id) VALUES (${userId}, ${roleId}, NULL)
+          ON CONFLICT ON CONSTRAINT user_roles_scope_unique DO UPDATE
+            SET valid_from = least(iam.user_roles.valid_from, now()), valid_until = NULL
         `);
         const count = await tx.execute<{ total: number }>(
           sql`SELECT count(*)::int AS total FROM iam.role_permissions WHERE role_id = ${roleId}`,

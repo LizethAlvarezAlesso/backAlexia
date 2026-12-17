@@ -15,6 +15,8 @@ import {
   createLoginWithPassword,
   createLogout,
   createPostgresEffectivePermissionReader,
+  createPostgresAccessDenialRecorder,
+  createListNavigationPermissions,
   createPostgresUserDirectory,
   systemClock,
   type AuthenticateSession,
@@ -23,6 +25,18 @@ import {
   type ListUsers,
   type LoginWithPassword,
   type Logout,
+  createChangeOwnPassword,
+  createCreateUser,
+  createDeleteUser,
+  createGetUser,
+  createResetUserPassword,
+  createRevokeUserSessions,
+  createSetUserStatus,
+  createUpdateUser,
+  createPostgresUserAdministrationRepository,
+  type ChangeOwnPassword,
+  type AccessDenialRecorder,
+  type UserAdministrationHandlers,
 } from '../modules/auth/index.ts';
 import {
   createCreateModule,
@@ -39,6 +53,28 @@ import {
   type ListModules,
   type UpdateModule,
 } from '../modules/module-catalog/index.ts';
+import {
+  createCreatePermission,
+  createDeletePermission,
+  createGetRoleMatrix,
+  createGetUserAccess,
+  createListPermissions,
+  createPostgresPermissionCatalogRepository,
+  createPostgresUserAccessRepository,
+  createRemoveUserException,
+  createSetUserException,
+  createSetUserRoles,
+  createUpdatePermission,
+  type CreatePermission,
+  type DeletePermission,
+  type GetRoleMatrix,
+  type GetUserAccess,
+  type ListPermissions,
+  type RemoveUserException,
+  type SetUserException,
+  type SetUserRoles,
+  type UpdatePermission,
+} from '../modules/permissions/index.ts';
 import {
   createCreateRole,
   createDeleteRole,
@@ -59,6 +95,34 @@ import {
   createPostgresHealthCheck,
   type CheckReadiness,
 } from '../modules/health/index.ts';
+import {
+  createAddMember,
+  createAuthorizeGroupAction,
+  createCreateCustomRole,
+  createCreateGroup,
+  createGetCatalog,
+  createGetCatalogOptions,
+  createGetMemberPermissions,
+  createListGroupAudit,
+  createListMembershipsOf,
+  createGetGroup,
+  createGetMemberAccess,
+  createListAdmins,
+  createListCustomRoles,
+  createListGroups,
+  createListMembers,
+  createPostgresSecurityGroupRepository,
+  createRemoveAdmin,
+  createRemoveMember,
+  createRemoveMemberException,
+  createSetAdmin,
+  createSetCatalog,
+  createSetMemberException,
+  createSetMemberRoles,
+  createUpdateCustomRole,
+  createUpdateGroup,
+  type SecurityGroupRoutesOptions,
+} from '../modules/security-groups/index.ts';
 import { createPostgresConnection, type Database } from '../shared/database/postgres.ts';
 
 /**
@@ -74,6 +138,8 @@ export interface AuthDependencies {
   readonly getCurrentUser: GetCurrentUser;
   readonly authorizePermission: AuthorizePermission;
   readonly listUsers: ListUsers;
+  readonly changeOwnPassword: ChangeOwnPassword;
+  readonly accessDenials: AccessDenialRecorder;
 }
 
 export interface ModuleCatalogDependencies {
@@ -94,13 +160,31 @@ export interface RoleDependencies {
   readonly deleteRole: DeleteRole;
 }
 
+export interface PermissionDependencies {
+  readonly listPermissions: ListPermissions;
+  readonly createPermission: CreatePermission;
+  readonly updatePermission: UpdatePermission;
+  readonly deletePermission: DeletePermission;
+  readonly getRoleMatrix: GetRoleMatrix;
+  readonly getUserAccess: GetUserAccess;
+  readonly setUserRoles: SetUserRoles;
+  readonly setUserException: SetUserException;
+  readonly removeUserException: RemoveUserException;
+}
+
 /** Everything the HTTP application needs from the outside world, as ports. */
 export interface AppDependencies {
   readonly checkReadiness: CheckReadiness;
   readonly auth: AuthDependencies;
   readonly moduleCatalog: ModuleCatalogDependencies;
   readonly roles: RoleDependencies;
+  readonly permissions: PermissionDependencies;
+  readonly users: UserAdministrationHandlers;
+  readonly securityGroups: SecurityGroupDependencies;
 }
+
+/** Everything the security-group routes need (the routes' options). */
+export type SecurityGroupDependencies = SecurityGroupRoutesOptions;
 
 export interface Container {
   readonly dependencies: AppDependencies;
@@ -142,9 +226,33 @@ export function createAuthDependencies(db: Database, config: AppConfig) {
     getCurrentUser: createGetCurrentUser({ users, permissions }),
     authorizePermission: createAuthorizePermission({ permissions }),
     listUsers: createListUsers({ directory: createPostgresUserDirectory(db) }),
+    changeOwnPassword: createChangeOwnPassword({
+      users,
+      sessions,
+      hasher,
+      events,
+      clock: systemClock,
+    }),
+    accessDenials: createPostgresAccessDenialRecorder(db),
+  };
+  const admin = {
+    users: createPostgresUserAdministrationRepository(db),
+    hasher,
+    permissionCodes: (userId: number) => permissions.listCodes(userId),
+    isGlobalAdministrator: (userId: number) => permissions.isGlobalAdministrator(userId),
+  };
+  const userAdministration: UserAdministrationHandlers = {
+    getUser: createGetUser(admin),
+    createUser: createCreateUser(admin),
+    updateUser: createUpdateUser(admin),
+    setUserStatus: createSetUserStatus(admin),
+    resetUserPassword: createResetUserPassword(admin),
+    revokeUserSessions: createRevokeUserSessions(admin),
+    deleteUser: createDeleteUser(admin),
   };
   return {
     auth,
+    userAdministration,
     createUser: createCreateUserWithPassword({ users, hasher }),
     administratorRole: createPostgresAdministratorRoleBootstrap(db),
   };
@@ -153,7 +261,9 @@ export function createAuthDependencies(db: Database, config: AppConfig) {
 /** Wires the module catalog. Effective permissions come from the auth module's reader. */
 export function createModuleCatalogDependencies(db: Database): ModuleCatalogDependencies {
   const modules = createPostgresModuleCatalogRepository(db);
-  const permissions = createPostgresEffectivePermissionReader(db);
+  const navigationPermissions = createListNavigationPermissions({
+    permissions: createPostgresEffectivePermissionReader(db),
+  });
   return {
     listModules: createListModules({ modules }),
     getModule: createGetModule({ modules }),
@@ -162,16 +272,57 @@ export function createModuleCatalogDependencies(db: Database): ModuleCatalogDepe
     deleteModule: createDeleteModule({ modules }),
     getNavigation: createGetNavigation({
       modules,
-      permissionCodes: (userId) => permissions.listCodes(userId),
+      permissionCodes: navigationPermissions,
     }),
   };
 }
 
 /** Wires role administration. The caller's permissions come from the auth module's reader. */
+/**
+ * Wires security groups. Authorization answers (has_permission, can_manage_group,
+ * is_global_administrator) come from the auth module's reader: one source of truth.
+ */
+export function createSecurityGroupDependencies(db: Database): SecurityGroupDependencies {
+  const reader = createPostgresEffectivePermissionReader(db);
+  const authorization = {
+    hasPermission: (userId: number, code: string) => reader.hasPermission(userId, code),
+    canManageGroup: (userId: number, groupId: number) => reader.canManageGroup(userId, groupId),
+    managesAnyGroup: (userId: number) => reader.managesAnyGroup(userId),
+    isGlobalAdministrator: (userId: number) => reader.isGlobalAdministrator(userId),
+  };
+  const deps = { groups: createPostgresSecurityGroupRepository(db), authorization };
+  return {
+    authorizeGroupAction: createAuthorizeGroupAction({ authorization }),
+    listGroups: createListGroups(deps),
+    getGroup: createGetGroup(deps),
+    createGroup: createCreateGroup(deps),
+    updateGroup: createUpdateGroup(deps),
+    getCatalog: createGetCatalog(deps),
+    getCatalogOptions: createGetCatalogOptions(deps),
+    getMemberPermissions: createGetMemberPermissions(deps),
+    listGroupAudit: createListGroupAudit(deps),
+    listMembershipsOf: createListMembershipsOf(deps),
+    setCatalog: createSetCatalog(deps),
+    listMembers: createListMembers(deps),
+    addMember: createAddMember(deps),
+    removeMember: createRemoveMember(deps),
+    listAdmins: createListAdmins(deps),
+    setAdmin: createSetAdmin(deps),
+    removeAdmin: createRemoveAdmin(deps),
+    listCustomRoles: createListCustomRoles(deps),
+    createCustomRole: createCreateCustomRole(deps),
+    updateCustomRole: createUpdateCustomRole(deps),
+    getMemberAccess: createGetMemberAccess(deps),
+    setMemberRoles: createSetMemberRoles(deps),
+    setMemberException: createSetMemberException(deps),
+    removeMemberException: createRemoveMemberException(deps),
+  };
+}
+
 export function createRoleDependencies(db: Database): RoleDependencies {
   const roles = createPostgresRoleRepository(db);
   const permissions = createPostgresEffectivePermissionReader(db);
-  const permissionCodes = (userId: string) => permissions.listCodes(userId);
+  const permissionCodes = (userId: number) => permissions.listCodes(userId);
   return {
     listRoles: createListRoles({ roles }),
     getRole: createGetRole({ roles }),
@@ -179,6 +330,27 @@ export function createRoleDependencies(db: Database): RoleDependencies {
     createRole: createCreateRole({ roles, permissionCodes }),
     updateRole: createUpdateRole({ roles, permissionCodes }),
     deleteRole: createDeleteRole({ roles }),
+  };
+}
+
+/** Wires the permission catalog and per-person access. */
+export function createPermissionDependencies(db: Database): PermissionDependencies {
+  const permissions = createPostgresPermissionCatalogRepository(db);
+  const access = createPostgresUserAccessRepository(db);
+  const reader = createPostgresEffectivePermissionReader(db);
+  const permissionCodes = (userId: number) => reader.listCodes(userId);
+  const isGlobalAdministrator = (userId: number) => reader.isGlobalAdministrator(userId);
+  const deps = { permissions, access, permissionCodes, isGlobalAdministrator };
+  return {
+    listPermissions: createListPermissions({ permissions }),
+    createPermission: createCreatePermission({ permissions }),
+    updatePermission: createUpdatePermission({ permissions }),
+    deletePermission: createDeletePermission({ permissions }),
+    getRoleMatrix: createGetRoleMatrix({ access }),
+    getUserAccess: createGetUserAccess(deps),
+    setUserRoles: createSetUserRoles(deps),
+    setUserException: createSetUserException(deps),
+    removeUserException: createRemoveUserException(deps),
   };
 }
 
@@ -191,6 +363,7 @@ export function createContainer(options: { config: AppConfig; logger: Logger }):
     logger,
   });
 
+  const authDependencies = createAuthDependencies(postgres.db, config);
   const checkReadiness = createCheckReadiness({
     checks: [createPostgresHealthCheck(postgres)],
     timeoutMs: READINESS_CHECK_TIMEOUT_MS,
@@ -202,9 +375,12 @@ export function createContainer(options: { config: AppConfig; logger: Logger }):
   return {
     dependencies: {
       checkReadiness,
-      auth: createAuthDependencies(postgres.db, config).auth,
+      auth: authDependencies.auth,
+      users: authDependencies.userAdministration,
       moduleCatalog: createModuleCatalogDependencies(postgres.db),
       roles: createRoleDependencies(postgres.db),
+      permissions: createPermissionDependencies(postgres.db),
+      securityGroups: createSecurityGroupDependencies(postgres.db),
     },
     dispose: () => postgres.close(),
   };

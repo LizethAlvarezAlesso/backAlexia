@@ -1,5 +1,6 @@
 import { Type } from 'typebox';
 import { ProblemDetailsSchema } from '../../../shared/http/problem-details.ts';
+import { EntityId } from '../../../shared/http/entity-id.ts';
 
 export const LoginBody = Type.Object(
   {
@@ -19,7 +20,7 @@ export const LoginBody = Type.Object(
 
 const SessionUser = Type.Object(
   {
-    id: Type.String({ format: 'uuid' }),
+    id: EntityId,
     username: Type.String(),
     email: Type.String(),
     firstName: Type.String(),
@@ -67,6 +68,27 @@ export const logoutRouteSchema = {
     204: Type.Null({ description: 'Signed out' }),
     401: ProblemDetailsSchema,
     403: ProblemDetailsSchema,
+  },
+} as const;
+
+export const changePasswordRouteSchema = {
+  tags,
+  summary: 'Change my password',
+  description:
+    'Replaces the password of the signed-in person (also a temporary one) and closes their other sessions. Requires X-XSRF-TOKEN.',
+  body: Type.Object(
+    {
+      currentPassword: Type.String({ minLength: 1, maxLength: 1024 }),
+      newPassword: Type.String({ minLength: 1, maxLength: 1024 }),
+    },
+    { additionalProperties: false },
+  ),
+  response: {
+    204: Type.Null({ description: 'Password changed' }),
+    400: ProblemDetailsSchema,
+    401: ProblemDetailsSchema,
+    403: ProblemDetailsSchema,
+    429: ProblemDetailsSchema,
   },
 } as const;
 

@@ -21,6 +21,7 @@ import {
   NAME_MAX_LENGTH,
   SLUG_MAX_LENGTH,
 } from '../domain/app-module.ts';
+import { EntityId, NullableEntityId } from '../../../shared/http/entity-id.ts';
 
 export const MODULES_READ_PERMISSION = 'admin.modules.read';
 export const MODULES_MANAGE_PERMISSION = 'admin.modules.manage';
@@ -43,7 +44,6 @@ const ModuleTypeSchema = Type.Enum([...MODULE_TYPES], {
 });
 const ModuleIconSchema = Type.Union([Type.Enum([...MODULE_ICONS]), Type.Null()]);
 const NullableString = (maxLength: number) => Type.Union([Type.String({ maxLength }), Type.Null()]);
-const NullableUuid = Type.Union([Type.String({ format: 'uuid' }), Type.Null()]);
 
 const Slug = Type.String({
   minLength: 1,
@@ -57,8 +57,8 @@ const SortOrder = Type.Integer({ minimum: 0, maximum: 100_000 });
 
 const ModuleView = Type.Object(
   {
-    id: Type.String({ format: 'uuid' }),
-    parentId: NullableUuid,
+    id: EntityId,
+    parentId: NullableEntityId,
     parentName: Type.Union([Type.String(), Type.Null()]),
     code: Type.String(),
     slug: Type.String(),
@@ -92,7 +92,7 @@ const CreateModuleBody = Type.Object(
     name: Name,
     slug: Slug,
     type: ModuleTypeSchema,
-    parentId: Type.Optional(NullableUuid),
+    parentId: Type.Optional(NullableEntityId),
     icon: Type.Optional(ModuleIconSchema),
     description: Type.Optional(NullableString(DESCRIPTION_MAX_LENGTH)),
     sortOrder: Type.Optional(SortOrder),
@@ -106,7 +106,7 @@ const UpdateModuleBody = Type.Object(
   {
     name: Type.Optional(Name),
     slug: Type.Optional(Slug),
-    parentId: Type.Optional(NullableUuid),
+    parentId: Type.Optional(NullableEntityId),
     icon: Type.Optional(ModuleIconSchema),
     description: Type.Optional(NullableString(DESCRIPTION_MAX_LENGTH)),
     sortOrder: Type.Optional(SortOrder),
@@ -116,15 +116,12 @@ const UpdateModuleBody = Type.Object(
   { additionalProperties: false, minProperties: 1 },
 );
 
-const ModuleIdParams = Type.Object(
-  { id: Type.String({ format: 'uuid' }) },
-  { additionalProperties: false },
-);
+const ModuleIdParams = Type.Object({ id: EntityId }, { additionalProperties: false });
 
 const NavigationEntry = Type.Object(
   {
-    id: Type.String({ format: 'uuid' }),
-    parentId: NullableUuid,
+    id: EntityId,
+    parentId: NullableEntityId,
     code: Type.String(),
     name: Type.String(),
     type: ModuleTypeSchema,
@@ -177,7 +174,7 @@ export const moduleCatalogRoutes: FastifyPluginAsyncTypebox<ModuleCatalogRoutesO
   };
 
   /** Re-reads the module so the response carries the same derived fields as the list. */
-  const viewOf = async (id: string) => toView(await options.getModule(id));
+  const viewOf = async (id: number) => toView(await options.getModule(id));
 
   app.get(
     '',

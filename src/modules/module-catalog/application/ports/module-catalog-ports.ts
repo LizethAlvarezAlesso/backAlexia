@@ -2,13 +2,13 @@ import type { AppModule, ModuleIcon, ModuleType } from '../../domain/app-module.
 
 /** Who did it and from where: written to `audit.events` together with the change. */
 export interface ChangeContext {
-  readonly actorUserId: string;
+  readonly actorUserId: number;
   readonly requestId: string | null;
   readonly ipAddress: string | null;
 }
 
 export interface NewAppModule {
-  readonly parentId: string | null;
+  readonly parentId: number | null;
   readonly code: string;
   readonly name: string;
   readonly description: string | null;
@@ -21,7 +21,7 @@ export interface NewAppModule {
 }
 
 export interface AppModuleUpdate {
-  readonly parentId: string | null;
+  readonly parentId: number | null;
   readonly name: string;
   readonly description: string | null;
   readonly icon: ModuleIcon | null;
@@ -48,13 +48,13 @@ export interface ModuleCatalogRepository {
    */
   readonly create: (module: NewAppModule, context: ChangeContext) => Promise<AppModule>;
   readonly update: (
-    id: string,
+    id: number,
     changes: AppModuleUpdate,
     context: ChangeContext,
   ) => Promise<AppModule | null>;
   /** Removes the module, its permissions and their assignments. False if it did not exist. */
-  readonly remove: (id: string, context: ChangeContext) => Promise<boolean>;
+  readonly remove: (id: number, context: ChangeContext) => Promise<boolean>;
 }
 
 /** Effective permission codes of a user, with the same rules as `iam.has_permission`. */
-export type PermissionCodesReader = (userId: string) => Promise<readonly string[]>;
+export type PermissionCodesReader = (userId: number) => Promise<readonly string[]>;

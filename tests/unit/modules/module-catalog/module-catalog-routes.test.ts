@@ -10,13 +10,14 @@ import {
 } from '../../../helpers/build-test-app.ts';
 
 const PRINCIPAL = {
-  userId: '11111111-1111-4111-8111-111111111111',
-  sessionId: '22222222-2222-4222-8222-222222222222',
+  userId: 1,
+  sessionId: 2,
+  mustChangePassword: false,
 };
 const TOKEN = 'session-token-value';
 const SIGNED_IN = { cookie: `__Host-session=${TOKEN}` };
 const WRITE_HEADERS = { ...SIGNED_IN, 'x-xsrf-token': csrfTokenFor(TOKEN) };
-const MODULE_ID = '33333333-3333-4333-8333-333333333333';
+const MODULE_ID = 3;
 
 const VIEW = {
   id: MODULE_ID,

@@ -28,7 +28,7 @@ const SORT_ORDER_STEP = 10;
 
 /** Siblings by `sortOrder`, then name; each parent is followed by its children (menu order). */
 export function orderAsTree(modules: readonly AppModule[]): AppModule[] {
-  const byParent = new Map<string | null, AppModule[]>();
+  const byParent = new Map<number | null, AppModule[]>();
   for (const module of modules) {
     const siblings = byParent.get(module.parentId) ?? [];
     siblings.push(module);
@@ -36,7 +36,7 @@ export function orderAsTree(modules: readonly AppModule[]): AppModule[] {
   }
   const ids = new Set(modules.map((module) => module.id));
   const ordered: AppModule[] = [];
-  const visit = (parentId: string | null) => {
+  const visit = (parentId: number | null) => {
     const children = [...(byParent.get(parentId) ?? [])].sort(
       (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'es'),
     );
@@ -74,7 +74,7 @@ export type ListModules = (
   query: ModuleListQuery,
 ) => Promise<{ readonly items: readonly ModuleListItem[]; readonly total: number }>;
 
-export type GetModule = (id: string) => Promise<ModuleListItem>;
+export type GetModule = (id: number) => Promise<ModuleListItem>;
 
 /** The catalog in menu order, with the fields the administration screen derives. */
 function describe(modules: readonly AppModule[]): ModuleListItem[] {
@@ -127,8 +127,8 @@ export function createGetModule(deps: { readonly modules: ModuleCatalogRepositor
 // Navigation (menu of the signed-in user)
 
 export interface NavigationEntry {
-  readonly id: string;
-  readonly parentId: string | null;
+  readonly id: number;
+  readonly parentId: number | null;
   readonly code: string;
   readonly name: string;
   readonly type: ModuleType;
@@ -136,7 +136,7 @@ export interface NavigationEntry {
   readonly icon: ModuleIcon | null;
 }
 
-export type GetNavigation = (userId: string) => Promise<readonly NavigationEntry[]>;
+export type GetNavigation = (userId: number) => Promise<readonly NavigationEntry[]>;
 
 /**
  * Pure: the modules a user sees. A page needs `<code>.access`; it and every ancestor must be
@@ -203,7 +203,7 @@ export interface CreateModuleInput {
   readonly name: string;
   readonly slug: string;
   readonly type: ModuleType;
-  readonly parentId: string | null;
+  readonly parentId: number | null;
   readonly icon: ModuleIcon | null;
   readonly description: string | null;
   readonly sortOrder: number | null;
@@ -214,7 +214,7 @@ export interface CreateModuleInput {
 export interface UpdateModuleInput {
   readonly name?: string;
   readonly slug?: string;
-  readonly parentId?: string | null;
+  readonly parentId?: number | null;
   readonly icon?: ModuleIcon | null;
   readonly description?: string | null;
   readonly sortOrder?: number;
@@ -224,11 +224,11 @@ export interface UpdateModuleInput {
 
 export type CreateModule = (input: CreateModuleInput, context: ChangeContext) => Promise<AppModule>;
 export type UpdateModule = (
-  id: string,
+  id: number,
   input: UpdateModuleInput,
   context: ChangeContext,
 ) => Promise<AppModule>;
-export type DeleteModule = (id: string, context: ChangeContext) => Promise<void>;
+export type DeleteModule = (id: number, context: ChangeContext) => Promise<void>;
 
 const moduleNotFound = () =>
   new ResourceNotFoundError('MODULE_NOT_FOUND', 'The module does not exist.');
@@ -236,7 +236,7 @@ const moduleNotFound = () =>
 const invalid = (field: string, message: string) =>
   new ValidationError('The module is not valid.', [{ field, message }]);
 
-function resolveParent(all: readonly AppModule[], parentId: string | null): AppModule | null {
+function resolveParent(all: readonly AppModule[], parentId: number | null): AppModule | null {
   if (parentId === null) return null;
   const parent = all.find((module) => module.id === parentId);
   if (parent?.type !== 'GROUP') throw invalid('parentId', 'The parent must be an existing group.');

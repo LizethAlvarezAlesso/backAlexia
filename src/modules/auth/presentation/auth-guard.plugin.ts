@@ -1,7 +1,8 @@
 import fp from 'fastify-plugin';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { AuthConfig } from '../../../config/auth.ts';
-import { AuthenticationError, AuthorizationError } from '../../../shared/errors/index.ts';
+import { AppError, AuthenticationError, AuthorizationError } from '../../../shared/errors/index.ts';
+import type { AccessDenialRecorder } from '../application/ports/auth-ports.ts';
 import type { AuthenticateSession, Principal } from '../application/session.use-cases.ts';
 import { CSRF_HEADER_NAME, isValidCsrfToken } from './session-cookies.ts';
 
@@ -9,6 +10,8 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** Opt-out of the session guard. Only for endpoints that must work signed out (login). */
     public?: boolean;
+    /** Usable while the session still has to replace a temporary password. */
+    allowsPendingPasswordChange?: boolean;
   }
   interface FastifyRequest {
     /** Set by the auth guard on every non-public route; null only on public routes. */
@@ -19,6 +22,7 @@ declare module 'fastify' {
 export interface AuthGuardOptions {
   readonly authenticateSession: AuthenticateSession;
   readonly session: AuthConfig['session'];
+  readonly accessDenials: AccessDenialRecorder;
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -55,7 +59,36 @@ const authGuard: FastifyPluginAsync<AuthGuardOptions> = async (app, options) => 
     ) {
       throw new AuthorizationError('CSRF_TOKEN_INVALID', 'The CSRF token is missing or invalid.');
     }
+    if (
+      principal.mustChangePassword &&
+      request.routeOptions.config.allowsPendingPasswordChange !== true
+    ) {
+      throw new AuthorizationError(
+        'PASSWORD_CHANGE_REQUIRED',
+        'Set a new password before using the platform.',
+      );
+    }
     request.principal = principal;
+  });
+
+  // Evidence of denied attempts by authenticated people. onError runs after the route failed,
+  // so the operation's transaction has already rolled back; the record is a separate statement.
+  // A failure to record is logged and never changes the answer (still 403).
+  app.addHook('onError', async (request, _reply, error) => {
+    if (request.principal === null || !(error instanceof AppError)) return;
+    if (error.kind !== 'authorization') return;
+    try {
+      await options.accessDenials.record({
+        userId: request.principal.userId,
+        code: error.code,
+        method: request.method,
+        route: request.routeOptions.url ?? 'unknown',
+        ipAddress: request.ip === '' ? null : request.ip,
+        requestId: request.id,
+      });
+    } catch (recordError) {
+      request.log.error({ err: recordError }, 'Could not record a denied access attempt');
+    }
   });
 };
 

@@ -2,6 +2,7 @@
 export type { UserAccount, UserStatus } from './domain/user-account.ts';
 export { USER_STATUSES } from './domain/user-account.ts';
 export type { Principal } from './application/session.use-cases.ts';
+export type { AccessDenial, AccessDenialRecorder } from './application/ports/auth-ports.ts';
 
 // Use cases (wired in src/bootstrap/container.ts).
 export {
@@ -29,6 +30,7 @@ export {
   createDrizzleSessionRepository,
   createDrizzleUserAccountRepository,
   createPostgresEffectivePermissionReader,
+  createPostgresAccessDenialRecorder,
 } from './infrastructure/persistence/auth.repositories.ts';
 
 // HTTP.
@@ -40,11 +42,34 @@ export {
 export { authRoutes, type AuthRoutesOptions } from './presentation/auth.routes.ts';
 export {
   usersRoutes,
+  USERS_CREATE_PERMISSION,
+  USERS_DELETE_PERMISSION,
   USERS_READ_PERMISSION,
+  USERS_REVOKE_SESSIONS_PERMISSION,
+  USERS_SUSPEND_PERMISSION,
+  USERS_UPDATE_PERMISSION,
+  type UserAdministrationHandlers,
   type UsersRoutesOptions,
 } from './presentation/users.routes.ts';
 export {
+  createChangeOwnPassword,
+  type ChangeOwnPassword,
+} from './application/change-password.use-case.ts';
+export {
+  createCreateUser,
+  createDeleteUser,
+  createGetUser,
+  createResetUserPassword,
+  createRevokeUserSessions,
+  createSetUserStatus,
+  createUpdateUser,
+} from './application/user-admin.use-cases.ts';
+export type { UserDetail } from './application/ports/user-admin-ports.ts';
+export { createPostgresUserAdministrationRepository } from './infrastructure/persistence/user-admin.repository.ts';
+export {
   createAuthorizePermission,
+  createListNavigationPermissions,
+  SECURITY_GROUPS_ACCESS_PERMISSION,
   type AuthorizePermission,
 } from './application/authorization.use-cases.ts';
 export { createListUsers, type ListUsers } from './application/list-users.use-case.ts';

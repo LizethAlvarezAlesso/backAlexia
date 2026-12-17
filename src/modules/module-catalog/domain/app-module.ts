@@ -68,8 +68,8 @@ export const isModuleIcon = (value: string): value is ModuleIcon =>
   (MODULE_ICONS as readonly string[]).includes(value);
 
 export interface AppModule {
-  readonly id: string;
-  readonly parentId: string | null;
+  readonly id: number;
+  readonly parentId: number | null;
   readonly code: string;
   readonly name: string;
   readonly description: string | null;

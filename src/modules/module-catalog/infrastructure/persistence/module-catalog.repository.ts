@@ -1,5 +1,10 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../../../../shared/database/postgres.ts';
+import {
+  inSerializableTransaction,
+  pgErrorCode,
+  type Transaction,
+} from '../../../../shared/database/serializable.ts';
 import { ConflictError } from '../../../../shared/errors/index.ts';
 import type {
   AppModuleUpdate,
@@ -15,8 +20,8 @@ import { isModuleIcon, MODULE_TYPES, type AppModule } from '../../domain/app-mod
  */
 
 interface ModuleRow extends Record<string, unknown> {
-  id: string;
-  parent_id: string | null;
+  id: number;
+  parent_id: number | null;
   code: string;
   name: string;
   description: string | null;
@@ -69,14 +74,6 @@ const auditValues = (module: AppModule) => ({
   isActive: module.isActive,
 });
 
-function pgErrorCode(error: unknown): string | undefined {
-  for (let current = error; current instanceof Error; current = current.cause) {
-    const code = (current as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return undefined;
-}
-
 /** Constraint and concurrency failures become a 409; everything else stays a 500. */
 function translate(error: unknown): never {
   const code = pgErrorCode(error);
@@ -96,14 +93,12 @@ function translate(error: unknown): never {
   throw error;
 }
 
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
-
 async function audit(
   tx: Transaction,
   context: ChangeContext,
   event: {
     action: string;
-    entityId: string;
+    entityId: number;
     oldValues: object | null;
     newValues: object | null;
   },
@@ -120,7 +115,7 @@ async function audit(
   `);
 }
 
-async function selectModule(tx: Transaction, id: string): Promise<AppModule | null> {
+async function selectModule(tx: Transaction, id: number): Promise<AppModule | null> {
   const result = await tx.execute<ModuleRow>(
     sql`SELECT ${COLUMNS} FROM config.modules WHERE id = ${id} FOR UPDATE`,
   );
@@ -130,7 +125,7 @@ async function selectModule(tx: Transaction, id: string): Promise<AppModule | nu
 
 export function createPostgresModuleCatalogRepository(db: Database): ModuleCatalogRepository {
   const serializable = <T>(work: (tx: Transaction) => Promise<T>): Promise<T> =>
-    db.transaction(work, { isolationLevel: 'serializable' }).catch(translate);
+    inSerializableTransaction(db, work).catch(translate);
 
   return {
     async listAll() {
@@ -162,7 +157,7 @@ export function createPostgresModuleCatalogRepository(db: Database): ModuleCatal
             INSERT INTO iam.role_permissions (role_id, permission_id, assigned_by)
             SELECT r.id, permission.id, ${context.actorUserId}
             FROM iam.roles r CROSS JOIN permission
-            WHERE r.code = ${ADMINISTRATOR_ROLE_CODE}
+            WHERE r.code = ${ADMINISTRATOR_ROLE_CODE} AND r.is_system AND r.group_id IS NULL
           `);
         }
         await audit(tx, context, {

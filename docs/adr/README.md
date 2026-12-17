@@ -20,3 +20,4 @@ Status values: **Proposed** (not yet confirmed by the platform owners), **Accept
 | [012](ADR-012-polyglot-ai-services.md)                     | Polyglot architecture for AI services                  | Accepted              |
 | [013](ADR-013-api-first-public-contracts.md)               | API first and public contracts                         | Accepted              |
 | [014](ADR-014-hybrid-authentication.md)                    | Hybrid authentication (email + password and Microsoft) | Accepted              |
+| [015](ADR-015-delegated-administration-security-groups.md) | Global and delegated administration (security groups)  | Proposed              |

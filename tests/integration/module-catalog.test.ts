@@ -99,7 +99,7 @@ afterAll(async () => {
 });
 
 interface ModuleView {
-  id: string;
+  id: number;
   code: string;
   route: string | null;
   parentName: string | null;
@@ -138,7 +138,7 @@ describe('module catalog', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json<{ items: ModuleView[]; total: number }>();
-    expect(body.total).toBe(8);
+    expect(body.total).toBe(9); // baseline 8 + admin.security_groups (migration 0002)
     expect(body.items.slice(0, 3).map((item) => item.code)).toEqual([
       'dashboard',
       'admin',
@@ -221,10 +221,10 @@ describe('module catalog', () => {
   });
 
   it('protects platform modules and non-empty groups', async () => {
-    const system = await sqlClient.query<{ id: string }>(
+    const system = await sqlClient.query<{ id: number }>(
       `SELECT id FROM config.modules WHERE code = 'admin.modules'`,
     );
-    const systemId = system.rows[0]?.id ?? '';
+    const systemId = system.rows[0]?.id ?? 0;
     const moved = await app.inject({
       method: 'PATCH',
       url: `/api/v1/modules/${systemId}`,

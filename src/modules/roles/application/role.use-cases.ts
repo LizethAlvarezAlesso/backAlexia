@@ -39,14 +39,14 @@ export interface RoleListQuery {
 export type ListRoles = (
   query: RoleListQuery,
 ) => Promise<{ readonly items: readonly RoleSummary[]; readonly total: number }>;
-export type GetRole = (id: string) => Promise<RoleDetail>;
+export type GetRole = (id: number) => Promise<RoleDetail>;
 
 export interface GrantablePermission extends PermissionEntry {
   /** Whether the person asking holds it, and may therefore put it in a role. */
   readonly grantable: boolean;
 }
 export type ListGrantablePermissions = (
-  actorUserId: string,
+  actorUserId: number,
 ) => Promise<readonly GrantablePermission[]>;
 
 export function createListRoles(deps: { readonly roles: RoleRepository }): ListRoles {
@@ -101,7 +101,7 @@ export interface CreateRoleInput {
   readonly name: string;
   readonly description: string | null;
   readonly isActive: boolean;
-  readonly permissionIds: readonly string[];
+  readonly permissionIds: readonly number[];
 }
 
 export interface UpdateRoleInput {
@@ -109,16 +109,16 @@ export interface UpdateRoleInput {
   readonly description?: string | null;
   readonly isActive?: boolean;
   /** The full new set of permissions of the role. */
-  readonly permissionIds?: readonly string[];
+  readonly permissionIds?: readonly number[];
 }
 
 export type CreateRole = (input: CreateRoleInput, context: ChangeContext) => Promise<Role>;
 export type UpdateRole = (
-  id: string,
+  id: number,
   input: UpdateRoleInput,
   context: ChangeContext,
 ) => Promise<Role>;
-export type DeleteRole = (id: string, context: ChangeContext) => Promise<void>;
+export type DeleteRole = (id: number, context: ChangeContext) => Promise<void>;
 
 interface PermissionDeps {
   readonly roles: RoleRepository;
@@ -135,10 +135,10 @@ interface PermissionDeps {
  */
 async function resolvePermissions(
   deps: PermissionDeps,
-  actorUserId: string,
-  requested: readonly string[],
-  current: readonly string[],
-): Promise<string[]> {
+  actorUserId: number,
+  requested: readonly number[],
+  current: readonly number[],
+): Promise<number[]> {
   const [catalog, held] = await Promise.all([
     deps.roles.listPermissions(),
     deps.permissionCodes(actorUserId),
@@ -167,7 +167,7 @@ async function resolvePermissions(
   return [...new Set([...[...requestedIds].filter((id) => byId.has(id)), ...hidden])];
 }
 
-const sameSet = (a: readonly string[], b: readonly string[]) =>
+const sameSet = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && new Set([...a, ...b]).size === a.length;
 
 export function createCreateRole(deps: PermissionDeps): CreateRole {

@@ -2,7 +2,7 @@ import { ValidationError, type FieldViolation } from '../../../shared/errors/ind
 
 /** A named set of permissions (`iam.roles`). Code decides with permissions, never with roles. */
 export interface Role {
-  readonly id: string;
+  readonly id: number;
   /** Stable identifier, fixed at creation: `supervisor`, `ventas_consulta`. */
   readonly code: string;
   readonly name: string;
@@ -21,16 +21,16 @@ export interface RoleSummary extends Role {
 }
 
 export interface RoleDetail extends RoleSummary {
-  readonly permissionIds: readonly string[];
+  readonly permissionIds: readonly number[];
 }
 
 /** A permission that can be put in a role, with the module it belongs to. */
 export interface PermissionEntry {
-  readonly id: string;
+  readonly id: number;
   readonly code: string;
   readonly name: string;
   readonly action: string;
-  readonly moduleId: string;
+  readonly moduleId: number;
   readonly moduleCode: string;
   readonly moduleName: string;
 }

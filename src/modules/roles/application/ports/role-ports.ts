@@ -2,7 +2,7 @@ import type { PermissionEntry, Role, RoleDetail, RoleSummary } from '../../domai
 
 /** Who did it and from where: written to `audit.events` together with the change. */
 export interface ChangeContext {
-  readonly actorUserId: string;
+  readonly actorUserId: number;
   readonly requestId: string | null;
   readonly ipAddress: string | null;
 }
@@ -12,7 +12,7 @@ export interface NewRole {
   readonly name: string;
   readonly description: string | null;
   readonly isActive: boolean;
-  readonly permissionIds: readonly string[];
+  readonly permissionIds: readonly number[];
 }
 
 export interface RoleChanges {
@@ -20,7 +20,7 @@ export interface RoleChanges {
   readonly description: string | null;
   readonly isActive: boolean;
   /** The full new set; `null` leaves the permissions untouched. */
-  readonly permissionIds: readonly string[] | null;
+  readonly permissionIds: readonly number[] | null;
 }
 
 /**
@@ -30,18 +30,18 @@ export interface RoleChanges {
 export interface RoleRepository {
   /** Every role with its counts. The table is small, so callers filter and page in memory. */
   readonly listAll: () => Promise<readonly RoleSummary[]>;
-  readonly findById: (id: string) => Promise<RoleDetail | null>;
+  readonly findById: (id: number) => Promise<RoleDetail | null>;
   /** Active permissions whose module and every ancestor are active, in catalog order. */
   readonly listPermissions: () => Promise<readonly PermissionEntry[]>;
   readonly create: (role: NewRole, context: ChangeContext) => Promise<Role>;
   readonly update: (
-    id: string,
+    id: number,
     changes: RoleChanges,
     context: ChangeContext,
   ) => Promise<Role | null>;
   /** False if it did not exist. */
-  readonly remove: (id: string, context: ChangeContext) => Promise<boolean>;
+  readonly remove: (id: number, context: ChangeContext) => Promise<boolean>;
 }
 
 /** Effective permission codes of a user, with the same rules as `iam.has_permission`. */
-export type PermissionCodesReader = (userId: string) => Promise<readonly string[]>;
+export type PermissionCodesReader = (userId: number) => Promise<readonly string[]>;

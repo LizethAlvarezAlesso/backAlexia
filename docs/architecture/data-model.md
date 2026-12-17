@@ -7,10 +7,11 @@ scope).
 ## Conventions
 
 - `snake_case` tables and columns; Drizzle is configured with `casing: 'snake_case'`.
-- `id uuid` primary keys, UUIDv7 (time-ordered, index-friendly). PostgreSQL 18 generates them
-  natively with `uuidv7()`; local development and CI use PostgreSQL 18. If the Azure server
-  ends up on an older major version (decision D10), the application generates them instead.
-  Stable `code` columns for things referenced from config.
+- `id integer GENERATED ALWAYS AS IDENTITY` primary keys, and `integer` foreign keys (core
+  script revision of 2026-12-16). The API exposes them as JSON integers; they are never a
+  substitute for authorization (each resource is still checked). UUID is kept only for
+  correlation (`request_id`) and the session token family. Stable `code` columns for things
+  referenced from config.
 - `timestamptz` everywhere, stored in UTC.
 - Audit columns where they help: `created_at`, `updated_at`, `created_by`, `updated_by`.
   `is_active` only where deactivation is a business concept (users, applications, resources),
@@ -42,71 +43,71 @@ erDiagram
   users ||--o{ audit_logs : "acts in"
 
   users {
-    uuid id PK
+    int id PK
     text display_name
     citext email "contact only, never the identity key"
     boolean is_active
     timestamptz last_login_at
   }
   external_identities {
-    uuid id PK
-    uuid user_id FK
+    int id PK
+    int user_id FK
     text provider "entra_id, ..."
     text issuer
     text tenant_id "nullable"
     text subject "stable provider id (oid/sub)"
   }
   roles {
-    uuid id PK
+    int id PK
     text code UK
     text name
     boolean is_system
   }
   permissions {
-    uuid id PK
+    int id PK
     text code UK "resources:read, users:create..."
     text description
   }
   user_roles {
-    uuid user_id FK
-    uuid role_id FK
-    uuid application_id FK "null = platform-wide"
+    int user_id FK
+    int role_id FK
+    int application_id FK "null = platform-wide"
     timestamptz expires_at "nullable, time-boxed grants"
   }
   role_permissions {
-    uuid role_id FK
-    uuid permission_id FK
+    int role_id FK
+    int permission_id FK
   }
   applications {
-    uuid id PK
+    int id PK
     text code UK
     text name
     boolean is_active
   }
   application_modules {
-    uuid id PK
-    uuid application_id FK
+    int id PK
+    int application_id FK
     text code
   }
   resources {
-    uuid id PK
+    int id PK
     text code UK
-    uuid application_id FK
-    uuid module_id FK "nullable"
+    int application_id FK
+    int module_id FK "nullable"
     text resource_type
     text render_type "embedded, bar_chart, table, kpi..."
-    uuid dataset_id FK "nullable"
+    int dataset_id FK "nullable"
     jsonb display_config "visual only, versioned schema"
     text required_permission "e.g. resources:read"
     boolean is_active
   }
   resource_grants {
-    uuid resource_id FK
-    uuid role_id FK
+    int resource_id FK
+    int role_id FK
     jsonb data_scope "row-level filters / RLS roles"
   }
   data_sources {
-    uuid id PK
+    int id PK
     text code UK
     text provider_type "postgresql, powerbi, fabric_warehouse, rest"
     jsonb connection_config "non-secret settings, allow-listed host"
@@ -114,34 +115,34 @@ erDiagram
     boolean is_active
   }
   datasets {
-    uuid id PK
+    int id PK
     text code UK
-    uuid data_source_id FK
+    int data_source_id FK
     text schema_version
     jsonb query_definition "server-side only: parameterised query / DAX / report ids"
     jsonb allowed_filters
   }
   dashboards {
-    uuid id PK
-    uuid application_id FK
+    int id PK
+    int application_id FK
     text code
   }
   dashboard_widgets {
-    uuid id PK
-    uuid dashboard_id FK
-    uuid resource_id FK
+    int id PK
+    int dashboard_id FK
+    int resource_id FK
     int position
     jsonb layout
   }
   user_preferences {
-    uuid user_id FK
+    int user_id FK
     text key
     jsonb value
   }
   audit_logs {
     bigint id PK "identity; append-only"
     timestamptz occurred_at
-    uuid actor_user_id FK "nullable for system actions"
+    int actor_user_id FK "nullable for system actions"
     text action
     text target_type
     text target_id
@@ -180,6 +181,14 @@ Permissions are resolved from PostgreSQL on each request (optionally cached for 
 explicit invalidation, Phase 5). Disabling a user, removing a role or a grant takes effect on
 the next request, independent of token lifetime. If PostgreSQL cannot be reached, protected
 operations are rejected (fail closed).
+
+## Security groups (migration 0002)
+
+Optional delegated administration: `iam.security_groups`, members, delegated administrators and
+the catalog of roles and permissions each group may grant; `group_id` on roles and on
+assignments (`NULL` = global, unique with `NULLS NOT DISTINCT`). Rules, guards, cost and
+rollback: [delegated administration](delegated-administration.md) and
+[ADR-015](../adr/ADR-015-delegated-administration-security-groups.md).
 
 ## Multi-organisation
 

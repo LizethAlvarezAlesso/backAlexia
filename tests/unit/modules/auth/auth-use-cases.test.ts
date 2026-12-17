@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { createCreateUserWithPassword } from '../../../../src/modules/auth/application/create-user-with-password.use-case.ts';
 import { createListUsers } from '../../../../src/modules/auth/application/list-users.use-case.ts';
 import { createLoginWithPassword } from '../../../../src/modules/auth/application/login-with-password.use-case.ts';
-import { createAuthorizePermission } from '../../../../src/modules/auth/application/authorization.use-cases.ts';
+import {
+  createAuthorizePermission,
+  createListNavigationPermissions,
+  SECURITY_GROUPS_ACCESS_PERMISSION,
+} from '../../../../src/modules/auth/application/authorization.use-cases.ts';
 import type {
   AuthenticationEvent,
+  EffectivePermissionReader,
   NewSession,
   NewUserWithPassword,
   PasswordHasher,
@@ -21,13 +26,30 @@ import {
 import { nextExpiry } from '../../../../src/modules/auth/application/session-policy.ts';
 import type { UserAccount } from '../../../../src/modules/auth/domain/user-account.ts';
 
+const SESSION_1 = 41;
 const NOW = new Date('2026-12-15T10:00:00.000Z');
 const clock = { now: () => NOW };
 const timeouts = { idleTimeoutMinutes: 60, absoluteTimeoutHours: 12 };
 const lockout = { maxFailedAttempts: 3, lockoutMinutes: 15 };
 
+/** What PostgreSQL would answer for one person (iam.get_effective_permissions and friends). */
+function permissionReader(
+  codes: readonly string[],
+  roleNames: readonly string[],
+  options: { managesAnyGroup?: boolean; globalAdministrator?: boolean } = {},
+): EffectivePermissionReader {
+  return {
+    listCodes: () => Promise.resolve(codes),
+    hasPermission: (_userId, code) => Promise.resolve(codes.includes(code)),
+    listRoleNames: () => Promise.resolve(roleNames),
+    isGlobalAdministrator: () => Promise.resolve(options.globalAdministrator ?? false),
+    canManageGroup: () => Promise.resolve(options.managesAnyGroup ?? false),
+    managesAnyGroup: () => Promise.resolve(options.managesAnyGroup ?? false),
+  };
+}
+
 const USER: UserAccount = {
-  id: '11111111-1111-4111-8111-111111111111',
+  id: 1,
   username: 'ana',
   email: 'ana@example.com',
   firstName: 'Ana',
@@ -64,6 +86,8 @@ function fakeUsers(record: PasswordLoginRecord | null): UserAccountRepository {
     recordFailedAttempt: vi.fn(() => Promise.resolve()),
     recordSuccessfulLogin: vi.fn(() => Promise.resolve()),
     updatePasswordHash: vi.fn(() => Promise.resolve()),
+    findPasswordHash: vi.fn(() => Promise.resolve(record?.credential?.passwordHash ?? null)),
+    changeOwnPassword: vi.fn(() => Promise.resolve()),
   };
 }
 
@@ -71,16 +95,18 @@ function fakeSessions(found: SessionRecord | null = null): SessionRepository {
   return {
     create: vi.fn((input: NewSession) =>
       Promise.resolve({
-        id: 'session-1',
+        id: SESSION_1,
         userId: input.userId,
         createdAt: NOW,
         expiresAt: input.expiresAt,
         lastActivityAt: NOW,
+        mustChangePassword: false,
       }),
     ),
     findActiveByTokenHash: vi.fn(() => Promise.resolve(found)),
     touch: vi.fn(() => Promise.resolve()),
     revoke: vi.fn(() => Promise.resolve()),
+    revokeAllForUser: vi.fn(() => Promise.resolve()),
   };
 }
 
@@ -94,10 +120,7 @@ function setupLogin(record: PasswordLoginRecord | null) {
     hasher,
     tokens: { generate: () => 'raw-token', digest: (token) => `sha:${token}` },
     events: { record: (event) => Promise.resolve(void events.push(event)) },
-    permissions: {
-      listCodes: () => Promise.resolve(['admin.users.read']),
-      listRoleNames: () => Promise.resolve(['Administrador']),
-    },
+    permissions: permissionReader(['admin.users.read'], ['Administrador']),
     clock,
     timeouts,
     lockout,
@@ -213,11 +236,12 @@ describe('loginWithPassword', () => {
 describe('session lifecycle', () => {
   const tokens = { generate: () => 'raw', digest: (token: string) => `sha:${token}` };
   const record: SessionRecord = {
-    id: 'session-1',
+    id: SESSION_1,
     userId: USER.id,
     createdAt: new Date('2026-12-15T09:00:00.000Z'),
     expiresAt: new Date('2026-12-15T10:30:00.000Z'),
     lastActivityAt: new Date('2026-12-15T09:30:00.000Z'),
+    mustChangePassword: false,
   };
 
   it('resolves a token to its principal and slides the expiry', async () => {
@@ -226,11 +250,12 @@ describe('session lifecycle', () => {
 
     await expect(authenticate('raw')).resolves.toEqual({
       userId: USER.id,
-      sessionId: 'session-1',
+      sessionId: SESSION_1,
+      mustChangePassword: false,
     });
     expect(sessions.findActiveByTokenHash).toHaveBeenCalledWith('sha:raw', NOW);
     expect(sessions.touch).toHaveBeenCalledWith(
-      'session-1',
+      SESSION_1,
       NOW,
       new Date('2026-12-15T11:00:00.000Z'),
     );
@@ -264,19 +289,16 @@ describe('session lifecycle', () => {
     const sessions = fakeSessions();
     const record = vi.fn(() => Promise.resolve());
     await createLogout({ sessions, events: { record }, clock })(
-      { userId: USER.id, sessionId: 'session-1' },
+      { userId: USER.id, sessionId: SESSION_1, mustChangePassword: false },
       { ipAddress: null, userAgent: null },
     );
-    expect(sessions.revoke).toHaveBeenCalledWith('session-1', NOW);
+    expect(sessions.revoke).toHaveBeenCalledWith(SESSION_1, NOW);
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ type: 'LOGOUT' }));
   });
 
   it('the current user is null once the account is no longer active', async () => {
-    const permissions = {
-      listCodes: () => Promise.resolve(['a']),
-      listRoleNames: () => Promise.resolve(['Lector']),
-    };
-    const principal = { userId: USER.id, sessionId: 's' };
+    const permissions = permissionReader(['a'], ['Lector']);
+    const principal = { userId: USER.id, sessionId: 77, mustChangePassword: false };
 
     const active = createGetCurrentUser({
       users: fakeUsers({ user: USER, credential: null }),
@@ -299,16 +321,54 @@ describe('session lifecycle', () => {
 describe('authorizePermission', () => {
   it('allows only permissions the user holds now', async () => {
     const authorize = createAuthorizePermission({
-      permissions: {
-        listCodes: () => Promise.resolve(['admin.users.read']),
-        listRoleNames: () => Promise.resolve(['Administrador']),
-      },
+      permissions: permissionReader(['admin.users.read'], ['Administrador']),
     });
-    const principal = { userId: USER.id, sessionId: 's' };
+    const principal = { userId: USER.id, sessionId: 77, mustChangePassword: false };
     await expect(authorize(principal, 'admin.users.read')).resolves.toBeUndefined();
     await expect(authorize(principal, 'admin.users.create')).rejects.toMatchObject({
       code: 'ACCESS_DENIED',
     });
+  });
+
+  it('asks PostgreSQL for the single permission instead of listing all of them', async () => {
+    const reader = permissionReader(['admin.users.read'], []);
+    const listCodes = vi.spyOn(reader, 'listCodes');
+    const hasPermission = vi.spyOn(reader, 'hasPermission');
+    const authorize = createAuthorizePermission({ permissions: reader });
+    await authorize(
+      { userId: USER.id, sessionId: 77, mustChangePassword: false },
+      'admin.users.read',
+    );
+    expect(hasPermission).toHaveBeenCalledWith(USER.id, 'admin.users.read');
+    expect(listCodes).not.toHaveBeenCalled();
+  });
+});
+
+describe('listNavigationPermissions', () => {
+  it('shows the security-groups screen to a delegated administrator of an active group', async () => {
+    const list = createListNavigationPermissions({
+      permissions: permissionReader(['operadores.access'], [], { managesAnyGroup: true }),
+    });
+    await expect(list(USER.id)).resolves.toEqual([
+      'operadores.access',
+      SECURITY_GROUPS_ACCESS_PERMISSION,
+    ]);
+  });
+
+  it('adds nothing for people who delegate nothing', async () => {
+    const list = createListNavigationPermissions({
+      permissions: permissionReader(['operadores.access'], []),
+    });
+    await expect(list(USER.id)).resolves.toEqual(['operadores.access']);
+  });
+
+  it('does not repeat the permission a global holder already has', async () => {
+    const list = createListNavigationPermissions({
+      permissions: permissionReader([SECURITY_GROUPS_ACCESS_PERMISSION], [], {
+        managesAnyGroup: true,
+      }),
+    });
+    await expect(list(USER.id)).resolves.toEqual([SECURITY_GROUPS_ACCESS_PERMISSION]);
   });
 });
 
@@ -356,8 +416,8 @@ describe('createUserWithPassword', () => {
       violations: [
         { field: 'email', message: 'invalid email' },
         { field: 'username', message: '3-64 characters: a-z, 0-9, ".", "_" or "-"' },
-        { field: 'firstName', message: 'required' },
-        { field: 'lastName', message: 'required' },
+        { field: 'firstName', message: 'required, at most 100 characters' },
+        { field: 'lastName', message: 'required, at most 100 characters' },
       ],
     });
   });

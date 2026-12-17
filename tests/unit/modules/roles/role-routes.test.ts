@@ -6,14 +6,15 @@ import { AuthorizationError } from '../../../../src/shared/errors/index.ts';
 import { buildTestApp, EMPTY_ROLES, SIGNED_OUT_AUTH } from '../../../helpers/build-test-app.ts';
 
 const PRINCIPAL = {
-  userId: '11111111-1111-4111-8111-111111111111',
-  sessionId: '22222222-2222-4222-8222-222222222222',
+  userId: 1,
+  sessionId: 2,
+  mustChangePassword: false,
 };
 const TOKEN = 'session-token-value';
 const SIGNED_IN = { cookie: `__Host-session=${TOKEN}` };
 const WRITE = { ...SIGNED_IN, 'x-xsrf-token': csrfTokenFor(TOKEN) };
-const ROLE_ID = '33333333-3333-4333-8333-333333333333';
-const PERMISSION_ID = '44444444-4444-4444-8444-444444444444';
+const ROLE_ID = 3;
+const PERMISSION_ID = 4;
 const DATE = new Date('2026-12-15T10:00:00.000Z');
 
 const DETAIL = {

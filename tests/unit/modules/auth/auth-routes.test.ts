@@ -6,7 +6,7 @@ import { csrfTokenFor } from '../../../../src/modules/auth/presentation/session-
 import { buildTestApp, SIGNED_OUT_AUTH } from '../../../helpers/build-test-app.ts';
 
 const USER = {
-  id: '11111111-1111-4111-8111-111111111111',
+  id: 1,
   username: 'ana',
   email: 'ana@example.com',
   firstName: 'Ana',
@@ -14,7 +14,11 @@ const USER = {
   status: 'ACTIVE' as const,
   emailVerified: true,
 };
-const PRINCIPAL = { userId: USER.id, sessionId: '22222222-2222-4222-8222-222222222222' };
+const PRINCIPAL = {
+  userId: USER.id,
+  sessionId: 2,
+  mustChangePassword: false,
+};
 const TOKEN = 'session-token-value';
 const SESSION_COOKIE = `__Host-session=${TOKEN}`;
 
@@ -236,6 +240,53 @@ describe('GET /api/v1/users', () => {
     });
     expect(response.statusCode).toBe(403);
     expect(listUsers).not.toHaveBeenCalled();
+  });
+
+  it('records the denied attempt apart from the operation, without sensitive data', async () => {
+    const record = vi.fn(() => Promise.resolve());
+    const server = await start({
+      ...signedIn,
+      listUsers,
+      authorizePermission: () => Promise.reject(new AuthorizationError()),
+      accessDenials: { record },
+    });
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/users?search=secret',
+      headers: { cookie: SESSION_COOKIE, 'x-request-id': '7b0f1c1e-3c55-4d7e-9a6b-1f2e3d4c5b6a' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(record).toHaveBeenCalledWith({
+      userId: PRINCIPAL.userId,
+      code: 'ACCESS_DENIED',
+      method: 'GET',
+      route: '/api/v1/users',
+      ipAddress: expect.any(String) as unknown,
+      requestId: expect.any(String) as unknown,
+    });
+  });
+
+  it('still answers 403 when the denial cannot be recorded', async () => {
+    const server = await start({
+      ...signedIn,
+      listUsers,
+      authorizePermission: () => Promise.reject(new AuthorizationError()),
+      accessDenials: { record: () => Promise.reject(new Error('database down')) },
+    });
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/users',
+      headers: { cookie: SESSION_COOKIE },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('does not record requests of signed-out people', async () => {
+    const record = vi.fn(() => Promise.resolve());
+    const server = await start({ listUsers, accessDenials: { record } });
+    const response = await server.inject({ method: 'GET', url: '/api/v1/users' });
+    expect(response.statusCode).toBe(401);
+    expect(record).not.toHaveBeenCalled();
   });
 
   it('returns { items, total } with 0-based paging', async () => {

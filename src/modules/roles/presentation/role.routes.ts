@@ -21,6 +21,7 @@ import {
   type RoleDetail,
   type RoleSummary,
 } from '../domain/role.ts';
+import { EntityId } from '../../../shared/http/entity-id.ts';
 
 export const ROLES_READ_PERMISSION = 'admin.roles.read';
 export const ROLES_MANAGE_PERMISSION = 'admin.roles.manage';
@@ -35,8 +36,7 @@ export interface RoleRoutesOptions {
   readonly authorizePermission: AuthorizePermission;
 }
 
-const Uuid = Type.String({ format: 'uuid' });
-const PermissionIds = Type.Array(Uuid, { maxItems: 1000, uniqueItems: true });
+const PermissionIds = Type.Array(EntityId, { maxItems: 1000, uniqueItems: true });
 const Name = Type.String({ minLength: 1, maxLength: ROLE_NAME_MAX_LENGTH });
 const Description = Type.Union([
   Type.String({ maxLength: ROLE_DESCRIPTION_MAX_LENGTH }),
@@ -45,7 +45,7 @@ const Description = Type.Union([
 
 const RoleSummaryView = Type.Object(
   {
-    id: Uuid,
+    id: EntityId,
     code: Type.String(),
     name: Type.String(),
     description: Type.Union([Type.String(), Type.Null()]),
@@ -60,7 +60,7 @@ const RoleSummaryView = Type.Object(
 );
 
 const RoleDetailView = Type.Object(
-  { ...RoleSummaryView.properties, permissionIds: Type.Array(Uuid) },
+  { ...RoleSummaryView.properties, permissionIds: Type.Array(EntityId) },
   { additionalProperties: false },
 );
 
@@ -102,11 +102,11 @@ const UpdateRoleBody = Type.Object(
 
 const PermissionView = Type.Object(
   {
-    id: Uuid,
+    id: EntityId,
     code: Type.String(),
     name: Type.String(),
     action: Type.String(),
-    moduleId: Uuid,
+    moduleId: EntityId,
     moduleCode: Type.String(),
     moduleName: Type.String(),
     grantable: Type.Boolean({ description: 'Whether the caller holds it and may grant it.' }),
@@ -114,7 +114,7 @@ const PermissionView = Type.Object(
   { additionalProperties: false },
 );
 
-const IdParams = Type.Object({ id: Uuid }, { additionalProperties: false });
+const IdParams = Type.Object({ id: EntityId }, { additionalProperties: false });
 
 const errors = { 400: ProblemDetailsSchema, 401: ProblemDetailsSchema, 403: ProblemDetailsSchema };
 const writeErrors = {

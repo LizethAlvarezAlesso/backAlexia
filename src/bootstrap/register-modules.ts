@@ -3,7 +3,9 @@ import type { AppConfig } from '../config/env.ts';
 import { authGuardPlugin, authRoutes, usersRoutes } from '../modules/auth/index.ts';
 import { healthPlugin } from '../modules/health/index.ts';
 import { moduleCatalogRoutes, navigationRoutes } from '../modules/module-catalog/index.ts';
+import { permissionRoutes } from '../modules/permissions/index.ts';
 import { roleRoutes } from '../modules/roles/index.ts';
+import { securityGroupRoutes } from '../modules/security-groups/index.ts';
 import type { App } from '../app.ts';
 import type { AppDependencies } from './container.ts';
 
@@ -31,6 +33,7 @@ export async function registerModules(
       await api.register(authGuardPlugin, {
         authenticateSession: dependencies.auth.authenticateSession,
         session: config.auth.session,
+        accessDenials: dependencies.auth.accessDenials,
       });
 
       await api.register(authRoutes, {
@@ -38,11 +41,13 @@ export async function registerModules(
         loginWithPassword: dependencies.auth.loginWithPassword,
         logout: dependencies.auth.logout,
         getCurrentUser: dependencies.auth.getCurrentUser,
+        changeOwnPassword: dependencies.auth.changeOwnPassword,
         session: config.auth.session,
       });
       await api.register(usersRoutes, {
         prefix: '/users',
         listUsers: dependencies.auth.listUsers,
+        ...dependencies.users,
         authorizePermission: dependencies.auth.authorizePermission,
       });
       await api.register(moduleCatalogRoutes, {
@@ -54,6 +59,15 @@ export async function registerModules(
         prefix: '/roles',
         ...dependencies.roles,
         authorizePermission: dependencies.auth.authorizePermission,
+      });
+      await api.register(permissionRoutes, {
+        prefix: '/permissions',
+        ...dependencies.permissions,
+        authorizePermission: dependencies.auth.authorizePermission,
+      });
+      await api.register(securityGroupRoutes, {
+        prefix: '/security-groups',
+        ...dependencies.securityGroups,
       });
       await api.register(navigationRoutes, {
         prefix: '/navigation',

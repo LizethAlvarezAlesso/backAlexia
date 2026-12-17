@@ -12,8 +12,10 @@ import { ACTIVITY_WRITE_INTERVAL_MS, nextExpiry, type SessionTimeouts } from './
 
 /** The authenticated caller of a request. */
 export interface Principal {
-  readonly userId: string;
-  readonly sessionId: string;
+  readonly userId: number;
+  readonly sessionId: number;
+  /** Until a new password is set, only /auth/me, /auth/logout and /auth/password work. */
+  readonly mustChangePassword: boolean;
 }
 
 /** Resolves a session token to its principal, or null if the session is not usable. */
@@ -37,7 +39,11 @@ export function createAuthenticateSession(deps: {
     if (now.getTime() - session.lastActivityAt.getTime() >= ACTIVITY_WRITE_INTERVAL_MS) {
       await deps.sessions.touch(session.id, now, nextExpiry(deps.timeouts, session.createdAt, now));
     }
-    return { userId: session.userId, sessionId: session.id };
+    return {
+      userId: session.userId,
+      sessionId: session.id,
+      mustChangePassword: session.mustChangePassword,
+    };
   };
 }
 

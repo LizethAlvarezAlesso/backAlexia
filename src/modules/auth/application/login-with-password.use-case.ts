@@ -1,5 +1,10 @@
 import { AuthenticationError, AuthorizationError } from '../../../shared/errors/index.ts';
-import { canSignIn, normalizeLogin, type UserAccount } from '../domain/user-account.ts';
+import {
+  canSignIn,
+  normalizeLogin,
+  type UserAccount,
+  DELETED_STATUS,
+} from '../domain/user-account.ts';
 import type {
   AuthenticationEventRecorder,
   Clock,
@@ -61,13 +66,19 @@ export function createLoginWithPassword(deps: LoginWithPasswordDependencies): Lo
     const context = { ipAddress: input.ipAddress, userAgent: input.userAgent, sessionId: null };
     const record = await deps.users.findForPasswordLogin(normalizeLogin(input.login));
 
-    if (record === null || record.credential === null) {
+    // A deleted account (logical deletion) answers exactly like one that never existed.
+    if (record === null || record.credential === null || record.user.status === DELETED_STATUS) {
       await deps.hasher.verify(await decoy(), input.password);
       await deps.events.record({
         ...context,
         type: 'LOGIN_FAILED',
         userId: record?.user.id ?? null,
-        failureReason: record === null ? 'UNKNOWN_USER' : 'NO_PASSWORD_CREDENTIAL',
+        failureReason:
+          record === null
+            ? 'UNKNOWN_USER'
+            : record.user.status === DELETED_STATUS
+              ? 'USER_DELETED'
+              : 'NO_PASSWORD_CREDENTIAL',
       });
       throw invalidCredentials();
     }

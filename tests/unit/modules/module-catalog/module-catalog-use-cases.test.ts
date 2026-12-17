@@ -14,8 +14,11 @@ import {
 } from '../../../../src/modules/module-catalog/application/module-catalog.use-cases.ts';
 import type { AppModule } from '../../../../src/modules/module-catalog/domain/app-module.ts';
 
+const MISSING = 9998;
+const USER_1 = 501;
+
 const CONTEXT: ChangeContext = {
-  actorUserId: '11111111-1111-4111-8111-111111111111',
+  actorUserId: 1,
   requestId: null,
   ipAddress: '127.0.0.1',
 };
@@ -24,7 +27,7 @@ let sequence = 0;
 function module(overrides: Partial<AppModule> & Pick<AppModule, 'code' | 'type'>): AppModule {
   sequence += 1;
   return {
-    id: `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`,
+    id: sequence,
     parentId: null,
     name: overrides.code,
     description: null,
@@ -63,7 +66,7 @@ const CATALOG = [roles, adminUsers, config, dashboard, admin];
 
 function repository(all: readonly AppModule[] = CATALOG) {
   const create = vi.fn<ModuleCatalogRepository['create']>((data) =>
-    Promise.resolve({ ...data, id: 'new-id', isSystem: false }),
+    Promise.resolve({ ...data, id: 9000, isSystem: false }),
   );
   const update = vi.fn<ModuleCatalogRepository['update']>((id) =>
     Promise.resolve(all.find((candidate) => candidate.id === id) ?? null),
@@ -116,7 +119,7 @@ describe('listModules', () => {
       slug: 'roles',
       parentName: 'Configuración',
     });
-    await expect(get('missing')).rejects.toMatchObject({ code: 'MODULE_NOT_FOUND' });
+    await expect(get(MISSING)).rejects.toMatchObject({ code: 'MODULE_NOT_FOUND' });
   });
 });
 
@@ -157,8 +160,8 @@ describe('selectNavigation', () => {
   it('createGetNavigation reads the effective permissions of the user', async () => {
     const permissionCodes = vi.fn(() => Promise.resolve(['dashboard.access']));
     const getNavigation = createGetNavigation({ ...repository(), permissionCodes });
-    const entries = await getNavigation('user-1');
-    expect(permissionCodes).toHaveBeenCalledWith('user-1');
+    const entries = await getNavigation(USER_1);
+    expect(permissionCodes).toHaveBeenCalledWith(USER_1);
     expect(entries.map((entry) => entry.code)).toEqual(['dashboard']);
   });
 });
@@ -303,7 +306,7 @@ describe('updateModule', () => {
     await expect(update(config.id, { parentId: child.id }, CONTEXT)).rejects.toMatchObject({
       violations: [expect.objectContaining({ field: 'parentId' })],
     });
-    await expect(update('missing', { name: 'x' }, CONTEXT)).rejects.toMatchObject({
+    await expect(update(MISSING, { name: 'x' }, CONTEXT)).rejects.toMatchObject({
       code: 'MODULE_NOT_FOUND',
     });
   });
@@ -336,7 +339,7 @@ describe('deleteModule', () => {
     const remove = createDeleteModule(repo);
     await expect(remove(dashboard.id, CONTEXT)).rejects.toMatchObject({ code: 'MODULE_IS_SYSTEM' });
     await expect(remove(config.id, CONTEXT)).rejects.toMatchObject({ code: 'MODULE_HAS_CHILDREN' });
-    await expect(remove('missing', CONTEXT)).rejects.toMatchObject({ code: 'MODULE_NOT_FOUND' });
+    await expect(remove(MISSING, CONTEXT)).rejects.toMatchObject({ code: 'MODULE_NOT_FOUND' });
     repo.remove.mockResolvedValueOnce(false);
     await expect(remove(roles.id, CONTEXT)).rejects.toMatchObject({ code: 'MODULE_NOT_FOUND' });
     expect(repo.remove).toHaveBeenCalledOnce();

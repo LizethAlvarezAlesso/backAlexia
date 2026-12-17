@@ -24,26 +24,31 @@ export interface NewUserWithPassword {
 export interface UserAccountRepository {
   /** Looks the user up by email or username, case-insensitively. */
   readonly findForPasswordLogin: (login: string) => Promise<PasswordLoginRecord | null>;
-  readonly findById: (userId: string) => Promise<UserAccount | null>;
+  readonly findById: (userId: number) => Promise<UserAccount | null>;
   readonly existsByEmailOrUsername: (email: string, username: string) => Promise<boolean>;
   /** Creates the user and its credential atomically. */
   readonly createWithPassword: (input: NewUserWithPassword) => Promise<UserAccount>;
-  readonly recordFailedAttempt: (userId: string, lockedUntil: Date | null) => Promise<void>;
+  readonly recordFailedAttempt: (userId: number, lockedUntil: Date | null) => Promise<void>;
   /** Resets the failure counter and stamps last_login_at. */
-  readonly recordSuccessfulLogin: (userId: string, at: Date) => Promise<void>;
-  readonly updatePasswordHash: (userId: string, passwordHash: string) => Promise<void>;
+  readonly recordSuccessfulLogin: (userId: number, at: Date) => Promise<void>;
+  readonly updatePasswordHash: (userId: number, passwordHash: string) => Promise<void>;
+  readonly findPasswordHash: (userId: number) => Promise<string | null>;
+  /** Stores the person's own new password and clears "must change password". */
+  readonly changeOwnPassword: (userId: number, passwordHash: string, at: Date) => Promise<void>;
 }
 
 export interface SessionRecord {
-  readonly id: string;
-  readonly userId: string;
+  readonly id: number;
+  readonly userId: number;
   readonly createdAt: Date;
   readonly expiresAt: Date;
   readonly lastActivityAt: Date;
+  /** The credential requires a new password before using anything else. */
+  readonly mustChangePassword: boolean;
 }
 
 export interface NewSession {
-  readonly userId: string;
+  readonly userId: number;
   readonly tokenHash: string;
   readonly expiresAt: Date;
   readonly ipAddress: string | null;
@@ -54,8 +59,14 @@ export interface SessionRepository {
   readonly create: (input: NewSession) => Promise<SessionRecord>;
   /** Not revoked, not expired, and its user is ACTIVE. */
   readonly findActiveByTokenHash: (tokenHash: string, now: Date) => Promise<SessionRecord | null>;
-  readonly touch: (sessionId: string, lastActivityAt: Date, expiresAt: Date) => Promise<void>;
-  readonly revoke: (sessionId: string, at: Date) => Promise<void>;
+  readonly touch: (sessionId: number, lastActivityAt: Date, expiresAt: Date) => Promise<void>;
+  readonly revoke: (sessionId: number, at: Date) => Promise<void>;
+  /** Closes every open session of the user except, optionally, one. */
+  readonly revokeAllForUser: (
+    userId: number,
+    at: Date,
+    exceptSessionId: number | null,
+  ) => Promise<void>;
 }
 
 export interface PasswordHasher {
@@ -73,12 +84,12 @@ export interface SessionTokens {
 }
 
 export type AuthenticationEventType =
-  'LOGIN_SUCCEEDED' | 'LOGIN_FAILED' | 'ACCOUNT_LOCKED' | 'LOGOUT';
+  'LOGIN_SUCCEEDED' | 'LOGIN_FAILED' | 'ACCOUNT_LOCKED' | 'LOGOUT' | 'PASSWORD_CHANGED';
 
 export interface AuthenticationEvent {
   readonly type: AuthenticationEventType;
-  readonly userId: string | null;
-  readonly sessionId: string | null;
+  readonly userId: number | null;
+  readonly sessionId: number | null;
   readonly ipAddress: string | null;
   readonly userAgent: string | null;
   /** Stable reason code; never a password, token or provider message. */
@@ -89,11 +100,43 @@ export interface AuthenticationEventRecorder {
   readonly record: (event: AuthenticationEvent) => Promise<void>;
 }
 
+/** Authorization as PostgreSQL resolves it (iam.has_permission and friends); never cached. */
 export interface EffectivePermissionReader {
-  /** Permission codes the user holds now (roles, overrides, validity windows, active modules). */
-  readonly listCodes: (userId: string) => Promise<readonly string[]>;
-  /** Names of the active roles currently assigned to the user. */
-  readonly listRoleNames: (userId: string) => Promise<readonly string[]>;
+  /** Permission codes the user holds now: global and group grants, validity, active modules. */
+  readonly listCodes: (userId: number) => Promise<readonly string[]>;
+  /** One permission, evaluated by `iam.has_permission` (cheaper than listing all of them). */
+  readonly hasPermission: (userId: number, permissionCode: string) => Promise<boolean>;
+  /** Names of the active roles that count now (global, or inside an active group). */
+  readonly listRoleNames: (userId: number) => Promise<readonly string[]>;
+  /**
+   * Holds the protected `administrator` role through a current global assignment (ACTIVE user,
+   * active role). Holding admin.* permissions does not make someone a global administrator.
+   */
+  readonly isGlobalAdministrator: (userId: number) => Promise<boolean>;
+  /** Current delegated administrator of that active group (`iam.can_manage_group`). */
+  readonly canManageGroup: (userId: number, groupId: number) => Promise<boolean>;
+  /** Current delegated administrator of at least one active group. */
+  readonly managesAnyGroup: (userId: number) => Promise<boolean>;
+}
+
+/** A request an authenticated person was not allowed to make (HTTP 403). */
+export interface AccessDenial {
+  readonly userId: number;
+  /** Stable error code (ACCESS_DENIED, USER_MORE_PRIVILEGED...), never a message. */
+  readonly code: string;
+  readonly method: string;
+  /** Route template (/api/v1/users/:id), not the raw URL: no query strings. */
+  readonly route: string;
+  readonly ipAddress: string | null;
+  readonly requestId: string | null;
+}
+
+/**
+ * Writes the evidence of a denied attempt in its own statement (autocommit), outside any
+ * transaction, so the rollback of the denied operation cannot erase it.
+ */
+export interface AccessDenialRecorder {
+  readonly record: (denial: AccessDenial) => Promise<void>;
 }
 
 export interface Clock {
@@ -132,6 +175,6 @@ export interface AdministratorRoleBootstrap {
    * the user. Only for the command line bootstrap, never exposed through the API.
    */
   readonly grantAdministrator: (
-    userId: string,
+    userId: number,
   ) => Promise<{ readonly roleCode: string; readonly permissionCount: number }>;
 }

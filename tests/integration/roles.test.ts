@@ -30,18 +30,18 @@ let container: Container;
 let app: App;
 let sqlClient: pg.Pool;
 let admin: { cookie: string; csrf: string };
-let viewerId: string;
+let viewerId: number;
 
 interface RoleView {
-  id: string;
+  id: number;
   code: string;
   isSystem: boolean;
-  permissionIds: string[];
+  permissionIds: number[];
   permissionCount: number;
   userCount: number;
 }
 interface PermissionView {
-  id: string;
+  id: number;
   code: string;
   grantable: boolean;
 }
@@ -112,7 +112,7 @@ afterAll(async () => {
 describe('roles', () => {
   let catalog: PermissionView[];
   let role: RoleView;
-  const idOf = (code: string) => catalog.find((p) => p.code === code)?.id ?? '';
+  const idOf = (code: string) => catalog.find((p) => p.code === code)?.id ?? 0;
 
   it('lists the administrator role and the grantable permission catalog', async () => {
     const list = await app.inject({
@@ -131,7 +131,7 @@ describe('roles', () => {
       headers: { cookie: admin.cookie },
     });
     catalog = response.json<{ items: PermissionView[] }>().items;
-    expect(catalog).toHaveLength(23);
+    expect(catalog).toHaveLength(28); // baseline 24 + 4 of admin.security_groups (0002)
     expect(catalog.every((p) => p.grantable)).toBe(true);
   });
 
@@ -190,10 +190,10 @@ describe('roles', () => {
   });
 
   it('protects the administrator role and roles in use', async () => {
-    const adminRole = await sqlClient.query<{ id: string }>(
+    const adminRole = await sqlClient.query<{ id: number }>(
       `SELECT id FROM iam.roles WHERE code = 'administrator'`,
     );
-    const adminId = adminRole.rows[0]?.id ?? '';
+    const adminId = adminRole.rows[0]?.id ?? 0;
     const stripped = await app.inject({
       method: 'PATCH',
       url: `/api/v1/roles/${adminId}`,
