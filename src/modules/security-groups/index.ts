@@ -17,6 +17,8 @@ export type {
 export type {
   ChangeContext,
   GroupAuthorization,
+  NewMemberAccount,
+  ProvisionMemberAccount,
   SecurityGroupRepository,
 } from './application/ports/security-group-ports.ts';
 
@@ -32,6 +34,7 @@ export {
 export {
   createAddMember,
   createCreateCustomRole,
+  createCreateMemberAccount,
   createCreateGroup,
   createGetCatalog,
   createGetCatalogOptions,

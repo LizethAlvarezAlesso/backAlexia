@@ -114,3 +114,35 @@ Module `security-groups` (`/api/v1/security-groups`). Decisions taken when Phase
 - Every write is SERIALIZABLE with retries, audited (`security_group.*`, entity
   `iam.security_group`) and raises `permissions_version` of the people affected; denied attempts
   are recorded by the Phase 1 recorder.
+
+## Amendment (2026-12-18, Proposed): delegates create accounts and remove members
+
+Approved by the product owner on 2026-12-18; it replaces the Phase 2 rule "only global
+administration adds or removes members" as follows. Groups still never grant platform
+administration.
+
+- **Create an account in the group** (`POST /api/v1/security-groups/{groupId}/members/new`,
+  action `administer`): global administration or a current delegated administrator of the
+  (active) group creates a new ACTIVE account with a temporary password that must be replaced at
+  the first sign-in. The account and its membership are written in **one SERIALIZABLE
+  transaction** by the auth module's user creation (same validation, password policy and
+  hashing), audited as `user.created` (entity `auth.user`) and `security_group.member_added`
+  (entity `iam.security_group`, `accountCreated: true`). The account gets no roles: access is
+  assigned afterwards from the group catalog.
+- **Delegates never browse the user directory** and never add existing people (adding an existing
+  user stays `manage`). When the email or username is taken a delegate receives a generic
+  `409 MEMBER_ACCOUNT_NOT_CREATED`, so they cannot learn which accounts exist in other areas;
+  global administration keeps the specific `USER_ALREADY_EXISTS`.
+- **Remove a member** is now `administer`. A delegated administrator removes ordinary members
+  only: not themselves (`DELEGATE_CANNOT_REMOVE_SELF`), not another delegated administrator of
+  the group (`DELEGATE_CANNOT_REMOVE_ADMINISTRATOR`), not a global administrator
+  (`GLOBAL_ADMINISTRATOR_REQUIRED`). The cascade is unchanged (that group's roles, exceptions and
+  appointment); the account and global access are untouched.
+- **Unchanged:** delegates cannot suspend, reactivate, delete or reset the password of an account,
+  appoint delegates, grant `admin.*` permissions or platform roles, or set a DENY. People who are
+  only members, without the security groups permissions or an appointment, see nothing of the
+  module.
+
+Consequences: a delegate can create accounts at will inside their groups (audited; IT can suspend
+them). The checks that protect administrators on removal run before the removal transaction: an
+appointment made concurrently in between is a narrow race accepted for now.

@@ -32,6 +32,26 @@ export interface GroupAuthorization {
   readonly isGlobalAdministrator: (userId: number) => Promise<boolean>;
 }
 
+/** Data of a brand-new account created by a group's administration (temporary password). */
+export interface NewMemberAccount {
+  readonly firstName: string;
+  readonly lastName: string;
+  readonly email: string;
+  readonly username: string;
+  readonly temporaryPassword: string;
+}
+
+/**
+ * Creates the account (validation, password policy, hashing: the auth module) and makes it a
+ * member of the group in the same transaction. Returns the new user id. Throws a ConflictError
+ * with code `USER_ALREADY_EXISTS` when the email or username is taken.
+ */
+export type ProvisionMemberAccount = (
+  account: NewMemberAccount,
+  groupId: number,
+  context: ChangeContext,
+) => Promise<number>;
+
 export interface NewGroup {
   readonly code: string;
   readonly name: string;

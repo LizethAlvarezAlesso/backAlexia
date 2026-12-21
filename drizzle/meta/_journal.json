@@ -36,6 +36,13 @@
       "when": 1797520490482,
       "tag": "0004_rename_global_administrator",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797618388987,
+      "tag": "0005_ai_assistant_permissions",
+      "breakpoints": true
     }
   ]
 }

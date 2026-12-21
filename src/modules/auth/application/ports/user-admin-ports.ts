@@ -28,6 +28,11 @@ export interface NewManagedUser extends UserFields {
   readonly passwordHash: string;
   /** Roles given at creation, already checked by the use case. */
   readonly roleIds: readonly number[];
+  /**
+   * Security group the person joins in the same transaction (delegated administration, ADR-015).
+   * Authorization over the group is the caller's job; `null` for a plain account.
+   */
+  readonly groupId: number | null;
 }
 
 /** A role as needed to decide whether someone may give it. */

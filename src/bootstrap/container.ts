@@ -97,6 +97,7 @@ import {
 } from '../modules/health/index.ts';
 import {
   createAddMember,
+  createCreateMemberAccount,
   createAuthorizeGroupAction,
   createCreateCustomRole,
   createCreateGroup,
@@ -282,7 +283,10 @@ export function createModuleCatalogDependencies(db: Database): ModuleCatalogDepe
  * Wires security groups. Authorization answers (has_permission, can_manage_group,
  * is_global_administrator) come from the auth module's reader: one source of truth.
  */
-export function createSecurityGroupDependencies(db: Database): SecurityGroupDependencies {
+export function createSecurityGroupDependencies(
+  db: Database,
+  userAdministration: Pick<UserAdministrationHandlers, 'createUser'>,
+): SecurityGroupDependencies {
   const reader = createPostgresEffectivePermissionReader(db);
   const authorization = {
     hasPermission: (userId: number, code: string) => reader.hasPermission(userId, code),
@@ -305,6 +309,12 @@ export function createSecurityGroupDependencies(db: Database): SecurityGroupDepe
     setCatalog: createSetCatalog(deps),
     listMembers: createListMembers(deps),
     addMember: createAddMember(deps),
+    // The auth module creates the account (policy, hashing) and the membership in one transaction.
+    createMemberAccount: createCreateMemberAccount({
+      ...deps,
+      provisionAccount: async (account, groupId, context) =>
+        (await userAdministration.createUser({ ...account, groupId }, context)).id,
+    }),
     removeMember: createRemoveMember(deps),
     listAdmins: createListAdmins(deps),
     setAdmin: createSetAdmin(deps),
@@ -380,7 +390,10 @@ export function createContainer(options: { config: AppConfig; logger: Logger }):
       moduleCatalog: createModuleCatalogDependencies(postgres.db),
       roles: createRoleDependencies(postgres.db),
       permissions: createPermissionDependencies(postgres.db),
-      securityGroups: createSecurityGroupDependencies(postgres.db),
+      securityGroups: createSecurityGroupDependencies(
+        postgres.db,
+        authDependencies.userAdministration,
+      ),
     },
     dispose: () => postgres.close(),
   };

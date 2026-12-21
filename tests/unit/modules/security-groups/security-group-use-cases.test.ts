@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ConflictError } from '../../../../src/shared/errors/index.ts';
 import {
   createAuthorizeGroupAction,
   SECURITY_GROUPS_DELEGATE_PERMISSION,
@@ -13,6 +14,7 @@ import type {
 import {
   createCreateCustomRole,
   createCreateGroup,
+  createCreateMemberAccount,
   createAddMember,
   createGetCatalog,
   createGetCatalogOptions,
@@ -37,6 +39,7 @@ import {
   createUpdateCustomRole,
 } from '../../../../src/modules/security-groups/application/security-group.use-cases.ts';
 import type {
+  GroupAdmin,
   GroupException,
   SecurityGroupSummary,
 } from '../../../../src/modules/security-groups/domain/security-group.ts';
@@ -154,7 +157,7 @@ function setup(
     listMembers: () => Promise.resolve([]),
     addMember: vi.fn<SecurityGroupRepository['addMember']>(() => Promise.resolve(true)),
     removeMember: vi.fn<SecurityGroupRepository['removeMember']>(() => Promise.resolve(true)),
-    listAdmins: () => Promise.resolve([]),
+    listAdmins: (): Promise<readonly GroupAdmin[]> => Promise.resolve([]),
     setAdmin: vi.fn<SecurityGroupRepository['setAdmin']>(() => Promise.resolve()),
     removeAdmin: vi.fn<SecurityGroupRepository['removeAdmin']>(() => Promise.resolve(true)),
     listCustomRoles: () =>
@@ -550,5 +553,79 @@ describe('reads and simple changes', () => {
         expect(result.total).toBe(2);
       }
     }
+  });
+});
+
+describe('delegated member administration (ADR-015 amendment)', () => {
+  const account = {
+    firstName: 'Donovan',
+    lastName: 'Ríos',
+    email: 'donovan@example.com',
+    username: 'donovan',
+    temporaryPassword: 'Temporal-2026!',
+  };
+
+  it('creates the account in the group through the auth module', async () => {
+    const provisionAccount = vi.fn(() => Promise.resolve(4200));
+    const deps = setup({ managed: [GROUP] });
+    await expect(
+      createCreateMemberAccount({ ...deps, provisionAccount })(GROUP, account, CONTEXT),
+    ).resolves.toEqual({ userId: 4200 });
+    expect(provisionAccount).toHaveBeenCalledWith(account, GROUP, CONTEXT);
+    await expect(
+      createCreateMemberAccount({ ...deps, provisionAccount })(9999, account, CONTEXT),
+    ).rejects.toMatchObject({ code: 'SECURITY_GROUP_NOT_FOUND' });
+  });
+
+  it('a taken email is generic for a delegate and specific for global administration', async () => {
+    const provisionAccount = () =>
+      Promise.reject(new ConflictError('USER_ALREADY_EXISTS', 'taken'));
+    await expect(
+      createCreateMemberAccount({ ...setup({ managed: [GROUP] }), provisionAccount })(
+        GROUP,
+        account,
+        CONTEXT,
+      ),
+    ).rejects.toMatchObject({ code: 'MEMBER_ACCOUNT_NOT_CREATED' });
+    await expect(
+      createCreateMemberAccount({
+        ...setup({ granted: [SECURITY_GROUPS_MANAGE_PERMISSION] }),
+        provisionAccount,
+      })(GROUP, account, CONTEXT),
+    ).rejects.toMatchObject({ code: 'USER_ALREADY_EXISTS' });
+  });
+
+  it('a delegate removes ordinary members only', async () => {
+    const deps = setup({ managed: [GROUP] });
+    deps.groups.listAdmins = () =>
+      Promise.resolve([
+        {
+          userId: OUTSIDER,
+          displayName: 'Otra',
+          email: 'otra@example.com',
+          status: 'ACTIVE',
+          validFrom: DATE,
+          validUntil: null,
+        },
+      ]);
+    const remove = createRemoveMember(deps);
+    await expect(remove(GROUP, ACTOR, CONTEXT)).rejects.toMatchObject({
+      code: 'DELEGATE_CANNOT_REMOVE_SELF',
+    });
+    await expect(remove(GROUP, OUTSIDER, CONTEXT)).rejects.toMatchObject({
+      code: 'DELEGATE_CANNOT_REMOVE_ADMINISTRATOR',
+    });
+    await expect(remove(GROUP, GLOBAL_ADMIN_MEMBER, CONTEXT)).rejects.toMatchObject({
+      code: 'GLOBAL_ADMINISTRATOR_REQUIRED',
+    });
+    expect(deps.repo.removeMember).not.toHaveBeenCalled();
+    await remove(GROUP, MEMBER, CONTEXT);
+    expect(deps.repo.removeMember).toHaveBeenCalledWith(GROUP, MEMBER, CONTEXT);
+  });
+
+  it('global administration removes anyone', async () => {
+    const deps = setup({ granted: [SECURITY_GROUPS_MANAGE_PERMISSION] });
+    await createRemoveMember(deps)(GROUP, GLOBAL_ADMIN_MEMBER, CONTEXT);
+    expect(deps.repo.removeMember).toHaveBeenCalledWith(GROUP, GLOBAL_ADMIN_MEMBER, CONTEXT);
   });
 });

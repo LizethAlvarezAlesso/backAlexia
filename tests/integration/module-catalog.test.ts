@@ -138,7 +138,7 @@ describe('module catalog', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json<{ items: ModuleView[]; total: number }>();
-    expect(body.total).toBe(9); // baseline 8 + admin.security_groups (migration 0002)
+    expect(body.total).toBe(10); // baseline 8 + admin.security_groups (0002) + ai_assistant (0005)
     expect(body.items.slice(0, 3).map((item) => item.code)).toEqual([
       'dashboard',
       'admin',

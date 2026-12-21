@@ -3,7 +3,13 @@ import type { FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 import { EntityId } from '../../../shared/http/entity-id.ts';
 import { ProblemDetailsSchema } from '../../../shared/http/problem-details.ts';
-import { requirePrincipal } from '../../auth/index.ts';
+import {
+  EMAIL_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  requirePrincipal,
+  USER_NAME_MAX_LENGTH,
+} from '../../auth/index.ts';
 import {
   EXCEPTION_EFFECTS,
   EXCEPTION_REASON_MAX_LENGTH,
@@ -18,6 +24,7 @@ import {
 } from '../application/group-authorization.ts';
 import type { ChangeContext } from '../application/ports/security-group-ports.ts';
 import {
+  type CreateMemberAccount,
   GROUP_LIST_MAX_PAGE_SIZE,
   type ChangeMember,
   type CreateCustomRole,
@@ -70,6 +77,7 @@ export interface SecurityGroupRoutesOptions {
   readonly setCatalog: SetCatalog;
   readonly listMembers: ListMembers;
   readonly addMember: ChangeMember;
+  readonly createMemberAccount: CreateMemberAccount;
   readonly removeMember: ChangeMember;
   readonly listAdmins: ListAdmins;
   readonly setAdmin: SetAdmin;
@@ -294,6 +302,21 @@ const MemberParams = Type.Object(
   { groupId: EntityId, userId: EntityId },
   { additionalProperties: false },
 );
+const NewMemberAccountBody = Type.Object(
+  {
+    firstName: Type.String({ minLength: 1, maxLength: USER_NAME_MAX_LENGTH }),
+    lastName: Type.String({ minLength: 1, maxLength: USER_NAME_MAX_LENGTH }),
+    email: Type.String({ minLength: 3, maxLength: EMAIL_MAX_LENGTH, format: 'email' }),
+    username: Type.String({ minLength: 3, maxLength: 64, pattern: '^[A-Za-z0-9._-]+$' }),
+    temporaryPassword: Type.String({
+      minLength: PASSWORD_MIN_LENGTH,
+      maxLength: PASSWORD_MAX_LENGTH * 4,
+      description: `Temporary: the person must replace it at their first sign-in. ${PASSWORD_MIN_LENGTH}+ characters.`,
+    }),
+  },
+  { additionalProperties: false },
+);
+const CreatedMember = Type.Object({ userId: EntityId }, { additionalProperties: false });
 const RoleParams = Type.Object(
   { groupId: EntityId, roleId: EntityId },
   { additionalProperties: false },
@@ -629,7 +652,7 @@ export const securityGroupRoutes: FastifyPluginAsyncTypebox<SecurityGroupRoutesO
     },
   );
 
-  // ---- Members (global administration) --------------------------------------------------------
+  // ---- Members --------------------------------------------------------------------------------
 
   app.get(
     '/:groupId/members',
@@ -676,17 +699,40 @@ export const securityGroupRoutes: FastifyPluginAsyncTypebox<SecurityGroupRoutesO
     },
   );
 
+  app.post(
+    '/:groupId/members/new',
+    {
+      schema: {
+        tags,
+        summary: 'Create an account that joins the group',
+        description: `Creates a new, active account with a temporary password (changed at first sign-in) and makes it a member of the group in one transaction. It gets no roles: access is assigned afterwards from the group catalog. A delegated administrator never browses the user directory: a taken email or username answers 409 MEMBER_ACCOUNT_NOT_CREATED. ${RULES.administer}`,
+        params: GroupParams,
+        body: NewMemberAccountBody,
+        response: { 201: CreatedMember, ...writeErrors },
+      },
+      preHandler: authorize('administer'),
+    },
+    async (request, reply) => {
+      const created = await options.createMemberAccount(
+        request.params.groupId,
+        request.body,
+        changeContext(request),
+      );
+      return reply.code(201).send(created);
+    },
+  );
+
   app.delete(
     '/:groupId/members/:userId',
     {
       schema: {
         tags,
         summary: 'Remove a member',
-        description: `Their roles, exceptions and appointment in this group are removed with them (recorded in the audit trail); global access is untouched. ${RULES.manage}`,
+        description: `Their roles, exceptions and appointment in this group are removed with them (recorded in the audit trail); global access and the account are untouched. A delegated administrator removes ordinary members only (not themselves, another delegated administrator or a global administrator). ${RULES.administer}`,
         params: MemberParams,
         response: { 204: Type.Null(), ...writeErrors },
       },
-      preHandler: authorize('manage'),
+      preHandler: authorize('administer'),
     },
     async (request, reply) => {
       await options.removeMember(

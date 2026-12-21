@@ -19,6 +19,8 @@ import { USER_STATUSES, type UserFields, type UserStatus } from '../../domain/us
 
 const ADMINISTRATOR_ROLE_CODE = 'administrator';
 const ENTITY_TYPE = 'auth.user';
+/** Audit entity of security groups (the security-groups module reads its trail by it). */
+const GROUP_ENTITY_TYPE = 'iam.security_group';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface DetailRow extends Record<string, unknown> {
@@ -76,14 +78,20 @@ function translate(error: unknown): never {
 async function audit(
   tx: Transaction,
   context: ChangeContext,
-  event: { action: string; entityId: number; oldValues: object | null; newValues: object | null },
+  event: {
+    action: string;
+    entityId: number;
+    oldValues: object | null;
+    newValues: object | null;
+    entityType?: string;
+  },
 ) {
   const requestId =
     context.requestId !== null && UUID.test(context.requestId) ? context.requestId : null;
   await tx.execute(sql`
     INSERT INTO audit.events (actor_user_id, action, entity_type, entity_id, old_values, new_values,
                               ip_address, request_id)
-    VALUES (${context.actorUserId}, ${event.action}, ${ENTITY_TYPE}, ${event.entityId},
+    VALUES (${context.actorUserId}, ${event.action}, ${event.entityType ?? ENTITY_TYPE}, ${event.entityId},
             ${event.oldValues === null ? null : JSON.stringify(event.oldValues)}::jsonb,
             ${event.newValues === null ? null : JSON.stringify(event.newValues)}::jsonb,
             ${context.ipAddress}::inet, ${requestId}::uuid)
@@ -286,6 +294,20 @@ export function createPostgresUserAdministrationRepository(
           oldValues: null,
           newValues: await snapshot(tx, id),
         });
+        if (user.groupId !== null) {
+          // Same row and audit event as adding a member: the account never exists without it.
+          await tx.execute(sql`
+            INSERT INTO iam.group_members (group_id, user_id, assigned_by)
+            VALUES (${user.groupId}, ${id}, ${context.actorUserId})
+          `);
+          await audit(tx, context, {
+            action: 'security_group.member_added',
+            entityType: GROUP_ENTITY_TYPE,
+            entityId: user.groupId,
+            oldValues: null,
+            newValues: { userId: id, accountCreated: true },
+          });
+        }
         if (user.roleIds.length > 0) {
           // Only active roles: one deactivated after the check makes the whole creation fail.
           const granted = await tx.execute<{ code: string }>(sql`

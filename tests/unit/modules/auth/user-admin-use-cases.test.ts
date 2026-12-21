@@ -144,6 +144,7 @@ describe('reading and creating', () => {
         username: 'lperez',
         passwordHash: `hashed:${PASSWORD}`,
         roleIds: [],
+        groupId: null,
       },
       CONTEXT,
     );

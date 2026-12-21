@@ -518,6 +518,59 @@ describe('what leaves the group', () => {
     expect(event.new_values.removedExceptions).toBe(1);
   });
 
+  it('a delegate creates accounts in their group and removes ordinary members only', async () => {
+    const account = {
+      firstName: 'Nueva',
+      lastName: 'Persona',
+      email: 'nueva@example.com',
+      username: 'nueva',
+      temporaryPassword: 'Temporal-2026!',
+    };
+    expect((await call(ana, 'POST', `/${String(south)}/members/new`, account)).statusCode).toBe(
+      403,
+    );
+    const created = await call(ana, 'POST', `/${String(north)}/members/new`, account);
+    expect(created.statusCode).toBe(201);
+    const { userId } = created.json<{ userId: number }>();
+    const row = await one<{ must_change_password: boolean; is_member: boolean }>(
+      `SELECT c.must_change_password,
+              EXISTS (SELECT 1 FROM iam.group_members WHERE group_id = $1 AND user_id = $2) AS is_member
+       FROM auth.credentials c WHERE c.user_id = $2`,
+      [north, userId],
+    );
+    expect(row).toEqual({ must_change_password: true, is_member: true });
+    expect(await effective(userId)).toEqual([]);
+    const audited = await one<{ new_values: { userId: number; accountCreated: boolean } }>(
+      `SELECT new_values FROM audit.events
+       WHERE action = 'security_group.member_added' AND entity_id = $1
+       ORDER BY id DESC LIMIT 1`,
+      [north],
+    );
+    expect(audited.new_values).toEqual({ userId, accountCreated: true });
+
+    // A taken email does not reveal the account to a delegate.
+    const taken = await call(ana, 'POST', `/${String(north)}/members/new`, {
+      ...account,
+      email: 'carla@example.com',
+      username: 'otra',
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json<{ code: string }>().code).toBe('MEMBER_ACCOUNT_NOT_CREATED');
+
+    expect(
+      (await call(ana, 'DELETE', `/${String(north)}/members/${String(people.ana)}`)).statusCode,
+    ).toBe(403);
+    expect(
+      (await call(ana, 'DELETE', `/${String(north)}/members/${String(people.admin)}`)).statusCode,
+    ).toBe(403);
+    expect(
+      (await call(ana, 'DELETE', `/${String(south)}/members/${String(people.carla)}`)).statusCode,
+    ).toBe(403);
+    expect(
+      (await call(ana, 'DELETE', `/${String(north)}/members/${String(userId)}`)).statusCode,
+    ).toBe(204);
+  });
+
   it('removing a member removes their group access, recorded in the audit trail', async () => {
     const response = await call(
       admin,

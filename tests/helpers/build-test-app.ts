@@ -90,6 +90,7 @@ export const NO_SECURITY_GROUPS: SecurityGroupDependencies = {
   setCatalog: notStubbed('setCatalog'),
   listMembers: () => Promise.resolve({ items: [], total: 0 }),
   addMember: notStubbed('addMember'),
+  createMemberAccount: notStubbed('createMemberAccount'),
   removeMember: notStubbed('removeMember'),
   listAdmins: () => Promise.resolve({ items: [], total: 0 }),
   setAdmin: notStubbed('setAdmin'),

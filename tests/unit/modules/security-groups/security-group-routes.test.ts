@@ -60,19 +60,35 @@ describe('/api/v1/security-groups', () => {
     const server = await start({
       authorizeGroupAction,
       addMember: () => Promise.resolve(),
+      createMemberAccount: () => Promise.resolve({ userId: 10 }),
+      removeMember: () => Promise.resolve(),
       setAdmin: () => Promise.resolve(),
       setCatalog: () => Promise.resolve(),
     });
     const calls: [string, string, object | undefined, string, number | null][] = [
       ['GET', '/api/v1/security-groups', undefined, 'list', null],
       ['PUT', '/api/v1/security-groups/7/members/9', undefined, 'manage', 7],
+      [
+        'POST',
+        '/api/v1/security-groups/7/members/new',
+        {
+          firstName: 'Ana',
+          lastName: 'Ruiz',
+          email: 'ana.ruiz@example.com',
+          username: 'ana.ruiz',
+          temporaryPassword: 'Temporal-2026!',
+        },
+        'administer',
+        7,
+      ],
+      ['DELETE', '/api/v1/security-groups/7/members/9', undefined, 'administer', 7],
       ['PUT', '/api/v1/security-groups/7/admins/9', {}, 'delegate', 7],
       ['PUT', '/api/v1/security-groups/7/catalog', { roleIds: [], permissionIds: [] }, 'manage', 7],
     ];
     for (const [method, url, payload, action, groupId] of calls) {
       authorizeGroupAction.mockClear();
       const response = await server.inject({
-        method: method as 'GET' | 'PUT',
+        method: method as 'GET' | 'PUT' | 'POST' | 'DELETE',
         url,
         headers: WRITE,
         ...(payload === undefined ? {} : { payload }),

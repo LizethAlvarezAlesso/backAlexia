@@ -123,7 +123,12 @@ async function checkInitialRoles(deps: Deps, actorUserId: number, roleIds: reado
 
 export type GetUser = (userId: number) => Promise<UserDetail>;
 export type CreateUser = (
-  input: UserFields & { readonly temporaryPassword: string; readonly roleIds?: readonly number[] },
+  input: UserFields & {
+    readonly temporaryPassword: string;
+    readonly roleIds?: readonly number[];
+    /** Born as a member of this security group (the caller authorized the group). */
+    readonly groupId?: number;
+  },
   context: ChangeContext,
 ) => Promise<UserDetail>;
 export type UpdateUser = (
@@ -159,7 +164,12 @@ export function createCreateUser(deps: Deps): CreateUser {
     const roleIds = await checkInitialRoles(deps, context.actorUserId, input.roleIds ?? []);
     if (await deps.users.isTaken(fields.email, fields.username, null)) throw taken();
     const id = await deps.users.create(
-      { ...fields, passwordHash: await deps.hasher.hash(input.temporaryPassword), roleIds },
+      {
+        ...fields,
+        passwordHash: await deps.hasher.hash(input.temporaryPassword),
+        roleIds,
+        groupId: input.groupId ?? null,
+      },
       context,
     );
     return findLiving(deps, id);

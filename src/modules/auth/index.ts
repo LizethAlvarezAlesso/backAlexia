@@ -1,6 +1,12 @@
 // Public interface of the auth module. Other code imports from here, never from its folders.
 export type { UserAccount, UserStatus } from './domain/user-account.ts';
-export { USER_STATUSES } from './domain/user-account.ts';
+export {
+  EMAIL_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  USER_NAME_MAX_LENGTH,
+  USER_STATUSES,
+} from './domain/user-account.ts';
 export type { Principal } from './application/session.use-cases.ts';
 export type { AccessDenial, AccessDenialRecorder } from './application/ports/auth-ports.ts';
 

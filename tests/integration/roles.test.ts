@@ -131,7 +131,7 @@ describe('roles', () => {
       headers: { cookie: admin.cookie },
     });
     catalog = response.json<{ items: PermissionView[] }>().items;
-    expect(catalog).toHaveLength(28); // baseline 24 + 4 of admin.security_groups (0002)
+    expect(catalog).toHaveLength(30); // baseline 24 + 4 of admin.security_groups (0002) + 2 of ai_assistant (0005)
     expect(catalog.every((p) => p.grantable)).toBe(true);
   });
 

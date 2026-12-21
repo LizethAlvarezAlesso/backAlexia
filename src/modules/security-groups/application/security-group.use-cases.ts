@@ -1,5 +1,6 @@
 import {
   AuthorizationError,
+  ConflictError,
   DomainError,
   ResourceNotFoundError,
   ValidationError,
@@ -35,6 +36,8 @@ import {
 import type {
   ChangeContext,
   GroupAuthorization,
+  NewMemberAccount,
+  ProvisionMemberAccount,
   SecurityGroupRepository,
 } from './ports/security-group-ports.ts';
 
@@ -340,6 +343,44 @@ export function createListMembers(deps: Deps): ListMembers {
   };
 }
 
+export type CreateMemberAccount = (
+  groupId: number,
+  account: NewMemberAccount,
+  context: ChangeContext,
+) => Promise<{ userId: number }>;
+
+/**
+ * A new account born as a member of the group (global administration or a delegated
+ * administrator of the group; the route authorizes `administer`). Delegates never browse the
+ * user directory: if the email or username is taken they get a generic answer, so they cannot
+ * learn which accounts exist in other areas.
+ */
+export function createCreateMemberAccount(
+  deps: Deps & { readonly provisionAccount: ProvisionMemberAccount },
+): CreateMemberAccount {
+  return async (groupId, account, context) => {
+    await requireGroup(deps, groupId);
+    try {
+      return { userId: await deps.provisionAccount(account, groupId, context) };
+    } catch (error) {
+      if (
+        error instanceof ConflictError &&
+        error.code === 'USER_ALREADY_EXISTS' &&
+        !(await deps.authorization.hasPermission(
+          context.actorUserId,
+          SECURITY_GROUPS_MANAGE_PERMISSION,
+        ))
+      ) {
+        throw new ConflictError(
+          'MEMBER_ACCOUNT_NOT_CREATED',
+          'The account could not be created. Ask IT for help.',
+        );
+      }
+      throw error;
+    }
+  };
+}
+
 export function createAddMember(deps: Deps): ChangeMember {
   return async (groupId, userId, context) => {
     await requireGroup(deps, groupId);
@@ -348,10 +389,33 @@ export function createAddMember(deps: Deps): ChangeMember {
   };
 }
 
-/** Their roles and exceptions in the group go with them (recorded in the audit event). */
+/**
+ * Their roles and exceptions in the group go with them (recorded in the audit event). Global
+ * administration removes anyone; a delegated administrator (the route authorizes `administer`)
+ * removes ordinary members only: not themselves, not another delegated administrator of the
+ * group, not a global administrator.
+ */
 export function createRemoveMember(deps: Deps): ChangeMember {
   return async (groupId, userId, context) => {
     await requireGroup(deps, groupId);
+    const actor = context.actorUserId;
+    if (!(await deps.authorization.hasPermission(actor, SECURITY_GROUPS_MANAGE_PERMISSION))) {
+      if (userId === actor) {
+        throw new AuthorizationError(
+          'DELEGATE_CANNOT_REMOVE_SELF',
+          'A delegated administrator cannot remove themselves from the group.',
+        );
+      }
+      if ((await deps.groups.listAdmins(groupId)).some((admin) => admin.userId === userId)) {
+        throw new AuthorizationError(
+          'DELEGATE_CANNOT_REMOVE_ADMINISTRATOR',
+          'Only global administration removes a delegated administrator from the group.',
+        );
+      }
+      if (await deps.authorization.isGlobalAdministrator(userId)) {
+        throw globalAdministratorOnly('Only global administration removes a global administrator.');
+      }
+    }
     if (!(await deps.groups.removeMember(groupId, userId, context))) throw memberNotFound();
   };
 }

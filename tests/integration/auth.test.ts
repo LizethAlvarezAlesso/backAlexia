@@ -109,8 +109,27 @@ describe('baseline migration', () => {
       `SELECT (SELECT count(*)::int FROM config.modules) AS modules,
               (SELECT count(*)::int FROM iam.permissions) AS permissions`,
     );
-    // 0000 baseline (8 modules, 24 permissions) + 0002 security groups (1 module, 4 permissions).
-    expect(result.rows[0]).toEqual({ modules: 9, permissions: 28 });
+    // 0000 baseline (8 modules, 24 permissions) + 0002 security groups (1 module, 4 permissions)
+    // + 0005 Alexia AI (1 module, 2 permissions).
+    expect(result.rows[0]).toEqual({ modules: 10, permissions: 30 });
+  });
+
+  it('grants the Alexia AI permissions to the IT administrator role only (0005)', async () => {
+    const result = await sqlClient.query<{ code: string; roles: string[]; visible: boolean }>(
+      `SELECT p.code, m.is_visible AS visible,
+              coalesce(array_agg(r.code ORDER BY r.code) FILTER (WHERE r.id IS NOT NULL), '{}') AS roles
+         FROM iam.permissions p
+         JOIN config.modules m ON m.id = p.module_id
+    LEFT JOIN iam.role_permissions rp ON rp.permission_id = p.id
+    LEFT JOIN iam.roles r ON r.id = rp.role_id
+        WHERE m.code = 'ai_assistant'
+     GROUP BY p.code, m.is_visible
+     ORDER BY p.code`,
+    );
+    expect(result.rows).toEqual([
+      { code: 'ai_assistant.access', visible: false, roles: ['administrator'] },
+      { code: 'ai_assistant.chat', visible: false, roles: ['administrator'] },
+    ]);
   });
 
   it('refuses to register a baseline over an existing history', async () => {
