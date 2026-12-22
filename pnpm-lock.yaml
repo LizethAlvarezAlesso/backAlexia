@@ -205,7 +205,7 @@ importers:
         version: 6.1.5
       '@fastify/type-provider-typebox':
         specifier: 6.3.1
-        version: 6.3.1(ajv-formats@3.0.1)(typebox@1.4.9)
+        version: 6.3.1(ajv-formats@3.0.1)(typebox@1.4.10)
       '@node-rs/argon2':
         specifier: 2.2.2
         version: 2.2.2
@@ -237,8 +237,8 @@ importers:
         specifier: 10.4.0
         version: 10.4.0
       typebox:
-        specifier: 1.4.9
-        version: 1.4.9
+        specifier: 1.4.10
+        version: 1.4.10
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -3096,8 +3096,8 @@ packages:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
 
-  typebox@1.4.9:
-    resolution: {integrity: sha512-ZGAzjd4RT7qn4w1XmZ/J9tp8xM3rhBUcdJICsFcDhuGIaptSNJ8wbkvWDmi/1Q5Tt7ci41J2Zo4TWibq5F+tsw==}
+  typebox@1.4.10:
+    resolution: {integrity: sha512-J4vXsQP+0BgbTD/VXngh2nNvCYDoOUmxX86q3f3CMXDns2O5P5HNezEspzwH3pBztHDy6rFQb6X6FqoXsZocqA==}
 
   typescript-eslint@8.75.0:
     resolution: {integrity: sha512-78XFXqlBBqxVTIeaGGx4bRah1MR7c+QOofHwMYbb7stqu81k1ZN05e9/jF6LocJO79iYbh8omJieVyybXbYmzQ==}
@@ -3698,10 +3698,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@fastify/type-provider-typebox@6.3.1(ajv-formats@3.0.1)(typebox@1.4.9)':
+  '@fastify/type-provider-typebox@6.3.1(ajv-formats@3.0.1)(typebox@1.4.10)':
     dependencies:
       ajv-formats: 3.0.1
-      typebox: 1.4.9
+      typebox: 1.4.10
 
   '@firebase/app-check-interop-types@0.3.6': {}
 
@@ -5927,7 +5927,7 @@ snapshots:
     dependencies:
       prelude-ls: 1.2.1
 
-  typebox@1.4.9: {}
+  typebox@1.4.10: {}
 
   typescript-eslint@8.75.0(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3):
     dependencies:
