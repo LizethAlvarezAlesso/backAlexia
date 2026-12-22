@@ -4,20 +4,14 @@
     {
       "name": "api",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "dev"
-      ],
+      "runtimeArgs": ["dev"],
       "port": 3000,
       "url": "http://localhost:3000"
     },
     {
       "name": "front",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--dir",
-        "../frontAlexia",
-        "dev"
-      ],
+      "runtimeArgs": ["--dir", "../frontAlexia", "dev"],
       "port": 5173,
       "url": "http://localhost:5173"
     },
