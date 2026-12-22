@@ -6,8 +6,11 @@
 #   prod-deps  production dependencies only
 #   runtime    compiled code + production dependencies, non-root, no build tools
 #
-# The same image runs the API (default command) and migrations (`node dist/migrate.js`,
-# as a separate job: never from every replica at startup).
+# The same image runs three processes (ADR-017), each with its own command:
+#   API         default command (dist/main.js)
+#   worker      `node --enable-source-maps dist/worker.js` (no HTTP listener; disable the
+#               HEALTHCHECK below for it)
+#   migrations  `node dist/migrate.js`, as a separate job: never from every replica at startup.
 
 ARG NODE_VERSION=26.15.0
 ARG PNPM_VERSION=12.29.0

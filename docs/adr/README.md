@@ -21,3 +21,8 @@ Status values: **Proposed** (not yet confirmed by the platform owners), **Accept
 | [013](ADR-013-api-first-public-contracts.md)               | API first and public contracts                         | Accepted              |
 | [014](ADR-014-hybrid-authentication.md)                    | Hybrid authentication (email + password and Microsoft) | Accepted              |
 | [015](ADR-015-delegated-administration-security-groups.md) | Global and delegated administration (security groups)  | Proposed              |
+| [016](ADR-016-platform-domain-events-outbox.md)            | Platform domain events with a transactional outbox     | Proposed              |
+| [017](ADR-017-background-worker.md)                        | Background worker process                              | Proposed              |
+| [018](ADR-018-notifications-in-app.md)                     | Notifications module (in-app first)                    | Proposed              |
+| [019](ADR-019-inbox-polling-first.md)                      | Inbox freshness: polling first                         | Proposed              |
+| [020](ADR-020-push-notifications-fcm.md)                   | Push notifications with Firebase Cloud Messaging       | Proposed              |

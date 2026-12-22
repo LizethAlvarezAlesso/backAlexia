@@ -13,6 +13,12 @@ export {
   EXCEPTION_REASON_MAX_LENGTH,
   EXCEPTION_REASON_MIN_LENGTH,
 } from './domain/permission.ts';
+// Platform events (ADR-016): public contract for consumers.
+export {
+  USER_ROLES_CHANGED,
+  USER_ROLES_CHANGED_VERSION,
+  type UserRolesChangedPayload,
+} from './domain/permission-events.ts';
 export type {
   ChangeContext,
   PermissionCatalogRepository,

@@ -7,7 +7,7 @@ export interface TestDatabase {
 }
 
 const POSTGRES_IMAGE = 'postgres:18-alpine';
-const CORE_SCHEMAS = ['auth', 'iam', 'config', 'audit', 'drizzle'];
+const CORE_SCHEMAS = ['notifications', 'events', 'auth', 'iam', 'config', 'audit', 'drizzle'];
 
 /**
  * A disposable PostgreSQL for integration tests:

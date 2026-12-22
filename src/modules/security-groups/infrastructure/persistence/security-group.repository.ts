@@ -1,5 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../../../../shared/database/postgres.ts';
+import { withTransactionScope } from '../../../../shared/database/transaction-scope.ts';
+import type { DomainEvent, DomainEventPublisher } from '../../../../shared/domain/domain-event.ts';
 import {
   ASSIGNMENT_OUT_OF_SCOPE,
   inSerializableTransaction,
@@ -12,6 +14,14 @@ import type {
   ChangeContext,
   SecurityGroupRepository,
 } from '../../application/ports/security-group-ports.ts';
+import {
+  SECURITY_GROUP_ADMIN_APPOINTED,
+  SECURITY_GROUP_ADMIN_APPOINTED_VERSION,
+  SECURITY_GROUP_MEMBER_ADDED,
+  SECURITY_GROUP_MEMBER_ADDED_VERSION,
+  type SecurityGroupAdminAppointedPayload,
+  type SecurityGroupMemberAddedPayload,
+} from '../../domain/security-group-events.ts';
 import type {
   CatalogPermission,
   CustomRole,
@@ -77,21 +87,56 @@ function translate(alreadyExists: string) {
   };
 }
 
+const validRequestId = (context: ChangeContext) =>
+  context.requestId !== null && UUID.test(context.requestId) ? context.requestId : null;
+
+async function groupNameOf(tx: Transaction, groupId: number): Promise<string> {
+  const result = await tx.execute<{ name: string }>(
+    sql`SELECT name FROM iam.security_groups WHERE id = ${groupId}`,
+  );
+  return result.rows[0]?.name ?? '';
+}
+
+/** A platform event about a group, keyed by the audit event of the same change. */
+function groupEvent(
+  type: string,
+  version: number,
+  groupId: number,
+  auditId: number,
+  payload: object,
+  context: ChangeContext,
+): DomainEvent {
+  return {
+    type,
+    version,
+    aggregateType: ENTITY_TYPE,
+    aggregateId: groupId,
+    idempotencyKey: `${type}:${auditId}`,
+    payload: { ...payload },
+    actorUserId: context.actorUserId,
+    requestId: validRequestId(context),
+  };
+}
+
 async function audit(
   tx: Transaction,
   context: ChangeContext,
   event: { action: string; groupId: number; oldValues: object | null; newValues: object | null },
 ) {
-  const requestId =
-    context.requestId !== null && UUID.test(context.requestId) ? context.requestId : null;
-  await tx.execute(sql`
+  const requestId = validRequestId(context);
+  const result = await tx.execute<{ id: number }>(sql`
     INSERT INTO audit.events (actor_user_id, action, entity_type, entity_id, old_values, new_values,
                               ip_address, request_id)
     VALUES (${context.actorUserId}, ${event.action}, ${ENTITY_TYPE}, ${event.groupId},
             ${event.oldValues === null ? null : JSON.stringify(event.oldValues)}::jsonb,
             ${event.newValues === null ? null : JSON.stringify(event.newValues)}::jsonb,
             ${context.ipAddress}::inet, ${requestId}::uuid)
+    RETURNING id
   `);
+  const id = result.rows[0]?.id;
+  if (id === undefined) throw new Error('The audit event was not stored.');
+  // Keys the platform event published with the change (idempotency across retries).
+  return id;
 }
 
 const bumpPermissionsVersion = (tx: Transaction, userIds: SQL) =>
@@ -257,7 +302,16 @@ async function customRoleState(tx: Transaction, roleId: number) {
       };
 }
 
-export function createPostgresSecurityGroupRepository(db: Database): SecurityGroupRepository {
+/**
+ * `events` publishes member and delegated-administrator events in the same transaction as the
+ * change (ADR-016).
+ */
+export function createPostgresSecurityGroupRepository(
+  db: Database,
+  events: DomainEventPublisher,
+): SecurityGroupRepository {
+  const publish = (tx: Transaction, event: DomainEvent) =>
+    withTransactionScope(tx, (scope) => events.publish(scope, [event]));
   const serializable =
     (alreadyExists = 'SECURITY_GROUP_ALREADY_EXISTS') =>
     <T>(work: (tx: Transaction) => Promise<T>): Promise<T> =>
@@ -526,12 +580,28 @@ export function createPostgresSecurityGroupRepository(db: Database): SecurityGro
           RETURNING user_id
         `);
         if (inserted.rows.length === 0) return false;
-        await audit(tx, context, {
+        const auditId = await audit(tx, context, {
           action: 'security_group.member_added',
           groupId,
           oldValues: null,
           newValues: { userId },
         });
+        const payload: SecurityGroupMemberAddedPayload = {
+          subjectUserId: userId,
+          groupId,
+          groupName: await groupNameOf(tx, groupId),
+        };
+        await publish(
+          tx,
+          groupEvent(
+            SECURITY_GROUP_MEMBER_ADDED,
+            SECURITY_GROUP_MEMBER_ADDED_VERSION,
+            groupId,
+            auditId,
+            payload,
+            context,
+          ),
+        );
         return true;
       }),
 
@@ -589,8 +659,9 @@ export function createPostgresSecurityGroupRepository(db: Database): SecurityGro
 
     setAdmin: (groupId, userId, validUntil, context) =>
       write(async (tx) => {
-        const before = await tx.execute<{ valid_until: Date | string | null }>(sql`
-          SELECT valid_until FROM iam.group_admins
+        const before = await tx.execute<{ valid_until: Date | string | null; active: boolean }>(sql`
+          SELECT valid_until, (valid_until IS NULL OR valid_until > now()) AS active
+          FROM iam.group_admins
           WHERE group_id = ${groupId} AND user_id = ${userId} FOR UPDATE
         `);
         await tx.execute(sql`
@@ -602,7 +673,7 @@ export function createPostgresSecurityGroupRepository(db: Database): SecurityGro
                 valid_until = EXCLUDED.valid_until, assigned_by = EXCLUDED.assigned_by
         `);
         const old = before.rows[0];
-        await audit(tx, context, {
+        const auditId = await audit(tx, context, {
           action: 'security_group.admin_set',
           groupId,
           oldValues:
@@ -611,6 +682,25 @@ export function createPostgresSecurityGroupRepository(db: Database): SecurityGro
               : { userId, validUntil: toNullableDate(old.valid_until)?.toISOString() ?? null },
           newValues: { userId, validUntil: validUntil?.toISOString() ?? null },
         });
+        // Only a new appointment is news; changing the end date of a current one is not.
+        if (old?.active === true) return;
+        const payload: SecurityGroupAdminAppointedPayload = {
+          subjectUserId: userId,
+          groupId,
+          groupName: await groupNameOf(tx, groupId),
+          validUntil: validUntil?.toISOString() ?? null,
+        };
+        await publish(
+          tx,
+          groupEvent(
+            SECURITY_GROUP_ADMIN_APPOINTED,
+            SECURITY_GROUP_ADMIN_APPOINTED_VERSION,
+            groupId,
+            auditId,
+            payload,
+            context,
+          ),
+        );
       }),
 
     removeAdmin: (groupId, userId, context) =>

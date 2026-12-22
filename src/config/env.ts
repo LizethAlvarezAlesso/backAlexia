@@ -2,7 +2,15 @@ import { z } from 'zod';
 import { authEnvSchema, toAuthConfig, type AuthConfig } from './auth.ts';
 import { databaseEnvSchema, toDatabaseConfig, type DatabaseConfig } from './database.ts';
 import { booleanFromString, integerFromString } from './parsers.ts';
+import { pushEnvSchema, toPushConfig, type PushConfig } from './push.ts';
 import { securityEnvSchema, toSecurityConfig, type SecurityConfig } from './security.ts';
+import {
+  toEventsConfig,
+  toWorkerConfig,
+  workerEnvSchema,
+  type EventsConfig,
+  type WorkerConfig,
+} from './worker.ts';
 
 export const APP_ENVIRONMENTS = [
   'local',
@@ -47,6 +55,9 @@ export interface AppConfig {
   readonly database: DatabaseConfig;
   readonly security: SecurityConfig;
   readonly auth: AuthConfig;
+  readonly worker: WorkerConfig;
+  readonly events: EventsConfig;
+  readonly push: PushConfig;
 }
 
 export class ConfigurationError extends Error {
@@ -88,6 +99,8 @@ const envSchema = coreEnvSchema
   .extend(databaseEnvSchema.shape)
   .extend(securityEnvSchema.shape)
   .extend(authEnvSchema.shape)
+  .extend(workerEnvSchema.shape)
+  .extend(pushEnvSchema.shape)
   .superRefine((env, ctx) => {
     if (!HARDENED_ENVIRONMENTS.has(env.APP_ENV)) return;
 
@@ -159,6 +172,9 @@ function toAppConfig(env: Env): AppConfig {
     database: toDatabaseConfig(env),
     security: toSecurityConfig(env),
     auth: toAuthConfig(env),
+    worker: toWorkerConfig(env),
+    events: toEventsConfig(env),
+    push: toPushConfig(env),
   };
 }
 

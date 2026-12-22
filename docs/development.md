@@ -16,6 +16,7 @@ cp .env.example .env           # local values; never commit .env
 docker compose up -d postgres  # PostgreSQL 18 on 127.0.0.1:5432
 pnpm db:migrate                # applies drizzle/ migrations
 pnpm dev                       # node --watch src/main.ts → http://localhost:3000
+pnpm dev:worker                # node --watch src/worker.ts (background worker, ADR-017)
 ```
 
 Without Docker, using a PostgreSQL server installed on the machine, replace the
@@ -29,7 +30,10 @@ psql -h localhost -U postgres -d postgres -v db=platform -f scripts/create-local
 - API docs: <http://localhost:3000/docs> (OpenAPI JSON at `/docs/json`).
 - Running the frontend against this API: [frontend-integration.md](frontend-integration.md).
 - Probes: `/health/live`, `/health/ready`.
-- Everything in containers instead: `docker compose up --build` (postgres → migrate → api).
+- Everything in containers instead: `docker compose up --build` (postgres → migrate → api +
+  worker); `docker compose up --build api` or `… worker` starts only one of them.
+- The API and the worker are independent processes: run either alone, or both. The worker has
+  no HTTP listener; follow it through its logs (`component: "worker"`).
 
 ## Configuration
 
@@ -44,6 +48,8 @@ prints the variable names (never the values). Notable rules:
 - `DATABASE_URL` must not contain `sslmode`; use `DATABASE_SSL_MODE`.
 - Behind Container Apps / Front Door set `TRUST_PROXY` to the number of proxy hops, otherwise
   rate limiting sees the proxy's IP for every client.
+- The worker reads the same variables plus `WORKER_*` / `EVENTS_*`; at startup it also checks
+  `WORKER_CONCURRENCY < DATABASE_POOL_MAX` and `WORKER_LEASE_MS > DATABASE_STATEMENT_TIMEOUT_MS`.
 - Secrets come from the environment (in Azure: Key Vault references / Managed Identity), never
   from files baked into images.
 
@@ -53,6 +59,7 @@ prints the variable names (never the values). Notable rules:
 | -------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `pnpm dev`                                         | Runs `src/main.ts` directly with Node (type stripping) and restarts on change  |
 | `pnpm build` / `pnpm start`                        | Compiles to `dist/` / runs the compiled server                                 |
+| `pnpm dev:worker` / `pnpm start:worker`            | Runs the background worker from `src/` (watch) / from `dist/`                  |
 | `pnpm lint`, `pnpm format:check`, `pnpm typecheck` | Static checks (architecture rules included)                                    |
 | `pnpm test`                                        | Unit tests (no external processes)                                             |
 | `pnpm test:coverage`                               | Unit tests with the 80 % coverage gate                                         |

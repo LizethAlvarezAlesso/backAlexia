@@ -5,3 +5,5 @@ allowBuilds:
   cpu-features: false
   ssh2: false
   protobufjs: false
+  # Only writes Firebase App Hosting web config at install time (FIREBASE_WEBAPP_CONFIG): not used.
+  '@firebase/util': false

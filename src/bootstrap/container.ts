@@ -124,7 +124,28 @@ import {
   createUpdateGroup,
   type SecurityGroupRoutesOptions,
 } from '../modules/security-groups/index.ts';
+import {
+  createCountUnread,
+  createListInbox,
+  createMarkAllRead,
+  createPostgresDeviceRepository,
+  createPostgresInboxRepository,
+  createRegisterDevice,
+  createUnregisterDevice,
+  type RegisterDevice,
+  type UnregisterDevice,
+  createSetReadStatus,
+  type CountUnread,
+  type ListInbox,
+  type MarkAllRead,
+  type SetReadStatus,
+} from '../modules/notifications/index.ts';
 import { createPostgresConnection, type Database } from '../shared/database/postgres.ts';
+import type { DomainEventPublisher } from '../shared/domain/domain-event.ts';
+import {
+  createDomainEventPublisher,
+  createPlatformSubscriptionRegistry,
+} from './event-subscriptions.ts';
 
 /**
  * Composition root: the single place where concrete implementations are chosen and wired.
@@ -173,6 +194,15 @@ export interface PermissionDependencies {
   readonly removeUserException: RemoveUserException;
 }
 
+export interface NotificationDependencies {
+  readonly listInbox: ListInbox;
+  readonly countUnread: CountUnread;
+  readonly setReadStatus: SetReadStatus;
+  readonly markAllRead: MarkAllRead;
+  readonly registerDevice: RegisterDevice;
+  readonly unregisterDevice: UnregisterDevice;
+}
+
 /** Everything the HTTP application needs from the outside world, as ports. */
 export interface AppDependencies {
   readonly checkReadiness: CheckReadiness;
@@ -182,6 +212,7 @@ export interface AppDependencies {
   readonly permissions: PermissionDependencies;
   readonly users: UserAdministrationHandlers;
   readonly securityGroups: SecurityGroupDependencies;
+  readonly notifications: NotificationDependencies;
 }
 
 /** Everything the security-group routes need (the routes' options). */
@@ -286,6 +317,7 @@ export function createModuleCatalogDependencies(db: Database): ModuleCatalogDepe
 export function createSecurityGroupDependencies(
   db: Database,
   userAdministration: Pick<UserAdministrationHandlers, 'createUser'>,
+  events: DomainEventPublisher,
 ): SecurityGroupDependencies {
   const reader = createPostgresEffectivePermissionReader(db);
   const authorization = {
@@ -294,7 +326,7 @@ export function createSecurityGroupDependencies(
     managesAnyGroup: (userId: number) => reader.managesAnyGroup(userId),
     isGlobalAdministrator: (userId: number) => reader.isGlobalAdministrator(userId),
   };
-  const deps = { groups: createPostgresSecurityGroupRepository(db), authorization };
+  const deps = { groups: createPostgresSecurityGroupRepository(db, events), authorization };
   return {
     authorizeGroupAction: createAuthorizeGroupAction({ authorization }),
     listGroups: createListGroups(deps),
@@ -344,9 +376,12 @@ export function createRoleDependencies(db: Database): RoleDependencies {
 }
 
 /** Wires the permission catalog and per-person access. */
-export function createPermissionDependencies(db: Database): PermissionDependencies {
+export function createPermissionDependencies(
+  db: Database,
+  events: DomainEventPublisher,
+): PermissionDependencies {
   const permissions = createPostgresPermissionCatalogRepository(db);
-  const access = createPostgresUserAccessRepository(db);
+  const access = createPostgresUserAccessRepository(db, events);
   const reader = createPostgresEffectivePermissionReader(db);
   const permissionCodes = (userId: number) => reader.listCodes(userId);
   const isGlobalAdministrator = (userId: number) => reader.isGlobalAdministrator(userId);
@@ -364,6 +399,20 @@ export function createPermissionDependencies(db: Database): PermissionDependenci
   };
 }
 
+/** Wires the personal inbox (notifications are produced by the worker, ADR-016/017). */
+export function createNotificationDependencies(db: Database): NotificationDependencies {
+  const inbox = createPostgresInboxRepository(db);
+  const devices = createPostgresDeviceRepository(db);
+  return {
+    listInbox: createListInbox({ inbox }),
+    countUnread: createCountUnread({ inbox }),
+    setReadStatus: createSetReadStatus({ inbox }),
+    markAllRead: createMarkAllRead({ inbox }),
+    registerDevice: createRegisterDevice({ devices }),
+    unregisterDevice: createUnregisterDevice({ devices }),
+  };
+}
+
 export function createContainer(options: { config: AppConfig; logger: Logger }): Container {
   const { config, logger } = options;
 
@@ -374,6 +423,8 @@ export function createContainer(options: { config: AppConfig; logger: Logger }):
   });
 
   const authDependencies = createAuthDependencies(postgres.db, config);
+  // Producers write events into the outbox; the worker delivers them (ADR-016/017).
+  const events = createDomainEventPublisher(createPlatformSubscriptionRegistry());
   const checkReadiness = createCheckReadiness({
     checks: [createPostgresHealthCheck(postgres)],
     timeoutMs: READINESS_CHECK_TIMEOUT_MS,
@@ -389,11 +440,13 @@ export function createContainer(options: { config: AppConfig; logger: Logger }):
       users: authDependencies.userAdministration,
       moduleCatalog: createModuleCatalogDependencies(postgres.db),
       roles: createRoleDependencies(postgres.db),
-      permissions: createPermissionDependencies(postgres.db),
+      permissions: createPermissionDependencies(postgres.db, events),
       securityGroups: createSecurityGroupDependencies(
         postgres.db,
         authDependencies.userAdministration,
+        events,
       ),
+      notifications: createNotificationDependencies(postgres.db),
     },
     dispose: () => postgres.close(),
   };

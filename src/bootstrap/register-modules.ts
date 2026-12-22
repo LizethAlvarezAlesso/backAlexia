@@ -3,6 +3,7 @@ import type { AppConfig } from '../config/env.ts';
 import { authGuardPlugin, authRoutes, usersRoutes } from '../modules/auth/index.ts';
 import { healthPlugin } from '../modules/health/index.ts';
 import { moduleCatalogRoutes, navigationRoutes } from '../modules/module-catalog/index.ts';
+import { notificationRoutes } from '../modules/notifications/index.ts';
 import { permissionRoutes } from '../modules/permissions/index.ts';
 import { roleRoutes } from '../modules/roles/index.ts';
 import { securityGroupRoutes } from '../modules/security-groups/index.ts';
@@ -68,6 +69,11 @@ export async function registerModules(
       await api.register(securityGroupRoutes, {
         prefix: '/security-groups',
         ...dependencies.securityGroups,
+      });
+      await api.register(notificationRoutes, {
+        prefix: '/notifications',
+        ...dependencies.notifications,
+        authorizePermission: dependencies.auth.authorizePermission,
       });
       await api.register(navigationRoutes, {
         prefix: '/navigation',

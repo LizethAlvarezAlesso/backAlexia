@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../../../../shared/database/postgres.ts';
+import { withTransactionScope } from '../../../../shared/database/transaction-scope.ts';
+import type { DomainEventPublisher } from '../../../../shared/domain/domain-event.ts';
 import {
   ASSIGNMENT_OUT_OF_SCOPE,
   inSerializableTransaction,
@@ -18,6 +20,11 @@ import type {
   RoleOption,
   UserAccessRepository,
 } from '../../application/ports/permission-ports.ts';
+import {
+  USER_ROLES_CHANGED,
+  USER_ROLES_CHANGED_VERSION,
+  type UserRolesChangedPayload,
+} from '../../domain/permission-events.ts';
 import type {
   ExceptionEffect,
   Permission,
@@ -73,6 +80,9 @@ function translate(alreadyExists: string) {
   };
 }
 
+const validRequestId = (context: ChangeContext) =>
+  context.requestId !== null && UUID.test(context.requestId) ? context.requestId : null;
+
 async function audit(
   tx: Transaction,
   context: ChangeContext,
@@ -84,16 +94,20 @@ async function audit(
     newValues: object | null;
   },
 ) {
-  const requestId =
-    context.requestId !== null && UUID.test(context.requestId) ? context.requestId : null;
-  await tx.execute(sql`
+  const requestId = validRequestId(context);
+  const result = await tx.execute<{ id: number }>(sql`
     INSERT INTO audit.events (actor_user_id, action, entity_type, entity_id, old_values, new_values,
                               ip_address, request_id)
     VALUES (${context.actorUserId}, ${event.action}, ${event.entityType}, ${event.entityId},
             ${event.oldValues === null ? null : JSON.stringify(event.oldValues)}::jsonb,
             ${event.newValues === null ? null : JSON.stringify(event.newValues)}::jsonb,
             ${context.ipAddress}::inet, ${requestId}::uuid)
+    RETURNING id
   `);
+  const id = result.rows[0]?.id;
+  if (id === undefined) throw new Error('The audit event was not stored.');
+  // Keys the platform event published with the change (idempotency across retries).
+  return id;
 }
 
 const idArray = (ids: readonly number[]) =>
@@ -312,6 +326,17 @@ interface ExceptionRow extends Record<string, unknown> {
 /** Assignments and exceptions that have not expired (current or scheduled). */
 const NOT_EXPIRED = sql.raw('(valid_until IS NULL OR valid_until > now())');
 
+/** Names of the current global roles, for the event payload (people read names, not codes). */
+async function roleNamesOf(db: Executor, userId: number): Promise<string[]> {
+  const result = await db.execute<{ name: string }>(sql`
+    SELECT r.name FROM iam.user_roles ur JOIN iam.roles r ON r.id = ur.role_id
+    WHERE ur.user_id = ${userId} AND ur.group_id IS NULL
+      AND (ur.valid_until IS NULL OR ur.valid_until > now())
+    ORDER BY lower(r.name), r.id
+  `);
+  return result.rows.map((row) => row.name);
+}
+
 async function roleCodesOf(db: Executor, userId: number): Promise<string[]> {
   const result = await db.execute<{ code: string }>(sql`
     SELECT r.code FROM iam.user_roles ur JOIN iam.roles r ON r.id = ur.role_id
@@ -347,7 +372,11 @@ const bumpPermissionsVersion = (tx: Transaction, userId: number) =>
     sql`UPDATE auth.users SET permissions_version = permissions_version + 1 WHERE id = ${userId}`,
   );
 
-export function createPostgresUserAccessRepository(db: Database): UserAccessRepository {
+/** `events` publishes the roles-changed event in the same transaction as the change (ADR-016). */
+export function createPostgresUserAccessRepository(
+  db: Database,
+  events: DomainEventPublisher,
+): UserAccessRepository {
   const serializable = <T>(work: (tx: Transaction) => Promise<T>): Promise<T> =>
     inSerializableTransaction(db, work).catch(translate('ACCESS_CONCURRENT_CHANGE'));
 
@@ -493,13 +522,31 @@ export function createPostgresUserAccessRepository(db: Database): UserAccessRepo
         const after = await roleCodesOf(tx, userId);
         if (before.join() === after.join()) return;
         await bumpPermissionsVersion(tx, userId);
-        await audit(tx, context, {
+        const auditId = await audit(tx, context, {
           action: 'user.roles_changed',
           entityType: 'auth.user',
           entityId: userId,
           oldValues: { roles: before },
           newValues: { roles: after },
         });
+        const payload: UserRolesChangedPayload = {
+          subjectUserId: userId,
+          roleNames: await roleNamesOf(tx, userId),
+        };
+        await withTransactionScope(tx, (scope) =>
+          events.publish(scope, [
+            {
+              type: USER_ROLES_CHANGED,
+              version: USER_ROLES_CHANGED_VERSION,
+              aggregateType: 'auth.user',
+              aggregateId: userId,
+              idempotencyKey: `${USER_ROLES_CHANGED}:${auditId}`,
+              payload: { ...payload },
+              actorUserId: context.actorUserId,
+              requestId: validRequestId(context),
+            },
+          ]),
+        );
       }),
 
     setException: (userId, permissionId, exception: NewException, context) =>

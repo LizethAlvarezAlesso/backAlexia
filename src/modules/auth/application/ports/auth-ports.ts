@@ -1,3 +1,4 @@
+import type { TransactionScope } from '../../../../shared/domain/domain-event.ts';
 import type { UserAccount, UserStatus } from '../../domain/user-account.ts';
 
 /** What a password sign-in needs about a user. The hash never leaves the application layer. */
@@ -177,4 +178,19 @@ export interface AdministratorRoleBootstrap {
   readonly grantAdministrator: (
     userId: number,
   ) => Promise<{ readonly roleCode: string; readonly permissionCount: number }>;
+}
+
+/**
+ * Who holds what, for features that must reach people by role, permission or group (e.g.
+ * notification recipients). Read-only, ids only. Runs inside the caller's transaction.
+ */
+export interface AccessHolderDirectory {
+  /** Of the given ids, those of ACTIVE users. */
+  filterActiveUsers(userIds: readonly number[], scope: TransactionScope): Promise<number[]>;
+  /** ACTIVE users with a current global assignment of the role (the role active). */
+  activeUsersWithRole(roleId: number, scope: TransactionScope): Promise<number[]>;
+  /** ACTIVE users for whom iam.has_permission answers true now. */
+  activeUsersWithPermission(permissionId: number, scope: TransactionScope): Promise<number[]>;
+  /** ACTIVE members of an ACTIVE security group. */
+  activeMembersOfGroup(groupId: number, scope: TransactionScope): Promise<number[]>;
 }

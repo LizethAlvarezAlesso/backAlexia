@@ -1,6 +1,8 @@
 # Local development environment. NOT for production.
 #
-#   docker compose up --build            postgres + migrations + api
+#   docker compose up --build            postgres + migrations + api + worker
+#   docker compose up --build api        only the API (and what it depends on)
+#   docker compose up --build worker     only the worker (ADR-017)
 #   docker compose --profile cache up    adds Redis (not used by the API until Phase 5)
 #
 # The credentials below are throw-away values for a local container, not secrets.
@@ -48,6 +50,19 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    stop_grace_period: 30s
+
+  # Background worker (ADR-017): same image, different command, no ports and no HTTP endpoint.
+  worker:
+    build: .
+    command: ['node', '--enable-source-maps', 'dist/worker.js']
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # The image HEALTHCHECK probes the API port; the worker has none.
+    healthcheck:
+      disable: true
     stop_grace_period: 30s
 
   redis:

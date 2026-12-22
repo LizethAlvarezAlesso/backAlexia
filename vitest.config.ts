@@ -14,6 +14,7 @@ export default defineConfig({
       // (SQL against a real PostgreSQL) by tests/integration, not by unit tests.
       exclude: [
         'src/main.ts',
+        'src/worker.ts',
         'src/migrate.ts',
         'src/create-user.ts',
         'src/modules/*/infrastructure/persistence/**',

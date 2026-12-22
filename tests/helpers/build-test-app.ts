@@ -3,6 +3,7 @@ import type {
   AppDependencies,
   AuthDependencies,
   ModuleCatalogDependencies,
+  NotificationDependencies,
   PermissionDependencies,
   RoleDependencies,
   SecurityGroupDependencies,
@@ -104,6 +105,16 @@ export const NO_SECURITY_GROUPS: SecurityGroupDependencies = {
   removeMemberException: notStubbed('removeMemberException'),
 };
 
+/** An empty inbox: tests override what they exercise. */
+export const EMPTY_INBOX: NotificationDependencies = {
+  listInbox: () => Promise.resolve({ items: [], total: 0 }),
+  countUnread: () => Promise.resolve(0),
+  setReadStatus: notStubbed('setReadStatus'),
+  markAllRead: () => Promise.resolve(0),
+  registerDevice: notStubbed('registerDevice'),
+  unregisterDevice: notStubbed('unregisterDevice'),
+};
+
 export interface TestAppOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly dependencies?: Partial<AppDependencies>;
@@ -123,6 +134,7 @@ export async function buildTestApp(options: TestAppOptions = {}): Promise<App> {
       permissions: EMPTY_PERMISSIONS,
       securityGroups: NO_SECURITY_GROUPS,
       users: NO_USER_ADMINISTRATION,
+      notifications: EMPTY_INBOX,
       ...options.dependencies,
     },
   });

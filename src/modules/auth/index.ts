@@ -8,7 +8,11 @@ export {
   USER_STATUSES,
 } from './domain/user-account.ts';
 export type { Principal } from './application/session.use-cases.ts';
-export type { AccessDenial, AccessDenialRecorder } from './application/ports/auth-ports.ts';
+export type {
+  AccessDenial,
+  AccessDenialRecorder,
+  AccessHolderDirectory,
+} from './application/ports/auth-ports.ts';
 
 // Use cases (wired in src/bootstrap/container.ts).
 export {
@@ -83,3 +87,8 @@ export {
   createPostgresAdministratorRoleBootstrap,
   createPostgresUserDirectory,
 } from './infrastructure/persistence/auth.repositories.ts';
+export { createPostgresAccessHolderDirectory } from './infrastructure/persistence/access-holder-directory.ts';
+export {
+  createPostgresSessionActivity,
+  type SessionActivityReader,
+} from './infrastructure/persistence/session-activity.ts';

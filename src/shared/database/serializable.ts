@@ -61,3 +61,7 @@ export async function inSerializableTransaction<T>(
 export const LAST_GLOBAL_ADMINISTRATOR = 'AL001';
 export const ASSIGNMENT_OUT_OF_SCOPE = 'AL002';
 export const SECURITY_GROUP_CODE_IMMUTABLE = 'AL003';
+/** Raised by migration 0006: platform events (events.outbox_events) are never updated. */
+export const OUTBOX_EVENT_IMMUTABLE = 'AL004';
+/** Raised by migration 0007: the code of a notification type never changes. */
+export const NOTIFICATION_TYPE_CODE_IMMUTABLE = 'AL005';

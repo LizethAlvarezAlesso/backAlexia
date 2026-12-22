@@ -35,6 +35,8 @@ const RESTRICTED_IN_CORE = [
   'tedious',
   'pino',
   '@azure/*',
+  'firebase-admin',
+  'firebase-admin/*',
   'powerbi-*',
 ];
 
@@ -231,7 +233,13 @@ export default tseslint.config(
   // Only the configuration module reads the environment.
   {
     files: ['src/**/*.ts'],
-    ignores: ['src/config/**', 'src/main.ts', 'src/migrate.ts', 'src/create-user.ts'],
+    ignores: [
+      'src/config/**',
+      'src/main.ts',
+      'src/worker.ts',
+      'src/migrate.ts',
+      'src/create-user.ts',
+    ],
     rules: {
       'no-restricted-properties': [
         'error',

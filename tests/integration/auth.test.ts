@@ -110,8 +110,8 @@ describe('baseline migration', () => {
               (SELECT count(*)::int FROM iam.permissions) AS permissions`,
     );
     // 0000 baseline (8 modules, 24 permissions) + 0002 security groups (1 module, 4 permissions)
-    // + 0005 Alexia AI (1 module, 2 permissions).
-    expect(result.rows[0]).toEqual({ modules: 10, permissions: 30 });
+    // + 0005 Alexia AI (1 module, 2 permissions) + 0007 notifications (1 module, 1 permission).
+    expect(result.rows[0]).toEqual({ modules: 11, permissions: 31 });
   });
 
   it('grants the Alexia AI permissions to the IT administrator role only (0005)', async () => {

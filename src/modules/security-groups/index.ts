@@ -14,6 +14,15 @@ export type {
   SecurityGroup,
   SecurityGroupSummary,
 } from './domain/security-group.ts';
+// Platform events (ADR-016): public contract for consumers.
+export {
+  SECURITY_GROUP_ADMIN_APPOINTED,
+  SECURITY_GROUP_ADMIN_APPOINTED_VERSION,
+  SECURITY_GROUP_MEMBER_ADDED,
+  SECURITY_GROUP_MEMBER_ADDED_VERSION,
+  type SecurityGroupAdminAppointedPayload,
+  type SecurityGroupMemberAddedPayload,
+} from './domain/security-group-events.ts';
 export type {
   ChangeContext,
   GroupAuthorization,
