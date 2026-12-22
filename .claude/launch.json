@@ -4,16 +4,41 @@
     {
       "name": "api",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["dev"],
+      "runtimeArgs": [
+        "dev"
+      ],
       "port": 3000,
       "url": "http://localhost:3000"
     },
     {
       "name": "front",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "../frontAlexia", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "../frontAlexia",
+        "dev"
+      ],
       "port": 5173,
       "url": "http://localhost:5173"
+    },
+    {
+      "name": "front-demo",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "../frontAlexia",
+        "exec",
+        "vite",
+        "--port",
+        "5180",
+        "--strictPort",
+        "--bypass-lock"
+      ],
+      "env": {
+        "VITE_USE_MOCKS": "true"
+      },
+      "port": 5180,
+      "url": "http://localhost:5180"
     }
   ]
 }
