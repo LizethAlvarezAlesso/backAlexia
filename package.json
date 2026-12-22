@@ -32,7 +32,7 @@
     "verify": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test:coverage && pnpm build"
   },
   "dependencies": {
-    "@fastify/cookie": "11.1.5",
+    "@fastify/cookie": "11.1.6",
     "@fastify/cors": "11.4.3",
     "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "11.3.0",
@@ -44,7 +44,7 @@
     "close-with-grace": "2.5.0",
     "driver.js": "^1.14.0",
     "drizzle-orm": "0.45.4",
-    "fastify": "5.12.9",
+    "fastify": "5.12.10",
     "fastify-plugin": "6.0.1",
     "firebase-admin": "14.7.0",
     "pg": "8.23.1",
